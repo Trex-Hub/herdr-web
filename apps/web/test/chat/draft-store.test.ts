@@ -464,3 +464,161 @@ describe("when drafts are written", () => {
     expect(s.map.size).toBe(0)
   })
 })
+
+describe("two tabs of one browser, one terminal", () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  const text = (t: string): Draft => ({ ...blankDraft(), text: t })
+  /** Two tabs: each its own Saver and clock, over one storage. */
+  const tabs = () => {
+    const s = fake()
+    let nowA = NOW
+    let nowB = NOW
+    const a = new Saver(() => s, () => nowA)
+    const b = new Saver(() => s, () => nowB)
+    return { s, a, b, later: (ms: number) => void ((nowA += ms), (nowB += ms)) }
+  }
+  const textStored = (s: ReturnType<typeof fake>) => (s.map.has(KEY) ? (JSON.parse(s.map.get(KEY)!) as { text: string }).text : "GONE")
+
+  it("another tab saves while this tab's send waits: the send succeeding leaves that draft", () => {
+    const { s, a, b, later } = tabs()
+    a.hold("k", owner) // this tab sends
+    later(1000)
+    b.schedule("k", owner, text("B's unsent words"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    expect(textStored(s)).toBe("B's unsent words")
+    a.clear("k", owner) // the send succeeded
+    expect(textStored(s)).toBe("B's unsent words")
+  })
+
+  it("another tab saved before this tab's send starts: starting it leaves that draft, and so does its success", () => {
+    const { s, a, b, later } = tabs()
+    a.schedule("k", owner, text("A's own words"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    later(1000)
+    b.schedule("k", owner, text("B's unsent words"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    a.hold("k", owner)
+    expect(textStored(s)).toBe("B's unsent words")
+    a.clear("k", owner)
+    expect(textStored(s)).toBe("B's unsent words")
+  })
+
+  it("a tab that has saved or read nothing takes nothing out", () => {
+    const { s, a, b } = tabs()
+    b.schedule("k", owner, text("B's unsent words"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    a.hold("k", owner)
+    a.clear("k", owner)
+    expect(textStored(s)).toBe("B's unsent words")
+  })
+
+  it("the copy this tab wrote is taken out when its send starts; one another tab saves after that stays when the send succeeds", () => {
+    const { s, a, b, later } = tabs()
+    a.schedule("k", owner, text("A's own words"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    expect(textStored(s)).toBe("A's own words")
+    a.hold("k", owner)
+    expect(textStored(s)).toBe("GONE")
+    later(1000)
+    b.schedule("k", owner, text("B's unsent words"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    a.clear("k", owner)
+    expect(textStored(s)).toBe("B's unsent words")
+  })
+
+  it("a copy another tab writes after this tab took its own out is not this tab's, even when the two read the same", () => {
+    const { s, a, b } = tabs() // both clocks are at the same time: the same words are the same text
+    a.schedule("k", owner, text("the same words"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    a.hold("k", owner)
+    expect(textStored(s)).toBe("GONE")
+    b.schedule("k", owner, text("the same words"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    a.clear("k", owner)
+    expect(textStored(s)).toBe("the same words")
+  })
+
+  it("reset forgets what the page wrote and read", () => {
+    const { s, a } = tabs()
+    a.schedule("k", owner, text("A's own words"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    a.reset()
+    a.hold("k", owner)
+    expect(textStored(s)).toBe("A's own words")
+  })
+
+  it("a draft read at load and sent with no edit is taken out when the send starts", () => {
+    const { s, a } = tabs()
+    writeDraft(s, owner, text("from a visit before"), NOW - 5000)
+    a.adopt(owner, readDraft(s, owner, env, NOW)!.stored)
+    a.hold("k", owner)
+    expect(textStored(s)).toBe("GONE")
+  })
+
+  it("and, if it was never held, when the send succeeds", () => {
+    const { s, a } = tabs()
+    writeDraft(s, owner, text("from a visit before"), NOW - 5000)
+    a.adopt(owner, readDraft(s, owner, env, NOW)!.stored)
+    a.clear("k", owner)
+    expect(textStored(s)).toBe("GONE")
+  })
+
+  it("a draft read at load, which another tab has saved over since, is left when this tab sends", () => {
+    const { s, a, b, later } = tabs()
+    writeDraft(s, owner, text("from a visit before"), NOW - 5000)
+    a.adopt(owner, readDraft(s, owner, env, NOW)!.stored)
+    later(1000)
+    b.schedule("k", owner, text("B's unsent words"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    a.hold("k", owner)
+    a.clear("k", owner)
+    expect(textStored(s)).toBe("B's unsent words")
+  })
+
+  it("nothing was there at load: an empty page adopts nothing, and takes out nothing that turns up", () => {
+    const { s, a, b } = tabs()
+    a.adopt(owner, readDraft(s, owner, env, NOW)?.stored ?? null)
+    b.schedule("k", owner, text("B's unsent words"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    a.hold("k", owner)
+    expect(textStored(s)).toBe("B's unsent words")
+  })
+
+  it("the last act of this tab wins: a box emptied takes the key out, a refused write takes the old copy out, a failed send's draft overwrites", () => {
+    const { s, a, b, later } = tabs()
+    b.schedule("k", owner, text("B's unsent words"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    later(1000)
+    a.schedule("k", owner, blankDraft()) // emptied here
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    expect(textStored(s)).toBe("GONE")
+
+    b.schedule("k", owner, text("B's unsent words"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    s.fails.set = true // refused here
+    a.schedule("k", owner, text("A's words, which storage refuses"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    expect(textStored(s)).toBe("GONE")
+    s.fails.set = false
+
+    a.hold("k", owner)
+    b.schedule("k", owner, text("B's unsent words"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    a.release("k", owner, text("A's draft, given back by a failed send"))
+    vi.advanceTimersByTime(SAVE_AFTER_MS)
+    expect(textStored(s)).toBe("A's draft, given back by a failed send")
+  })
+
+  it("what a read and a write say they have: the text itself, or null", () => {
+    const s = fake()
+    const wrote = writeDraft(s, owner, text("kept"), NOW)
+    expect(wrote).toBe(s.map.get(KEY))
+    expect(readDraft(s, owner, env, NOW)!.stored).toBe(wrote)
+    expect(writeDraft(s, owner, blankDraft(), NOW)).toBeNull()
+    s.fails.set = true
+    expect(writeDraft(s, owner, text("refused"), NOW)).toBeNull()
+    expect(writeDraft(null, owner, text("nowhere"), NOW)).toBeNull()
+  })
+})

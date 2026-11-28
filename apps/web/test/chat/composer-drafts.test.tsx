@@ -701,6 +701,68 @@ describe("while a send waits for its answer", () => {
     })
   })
 
+  describe("another tab of the browser", () => {
+    beforeEach(() => vi.useFakeTimers())
+    const theirs = (text = "the other tab's words") => seed({ text, savedAt: Date.now() + 5000 })
+
+    it("saved a draft while this tab's send waited: the send succeeding leaves it", async () => {
+      const h = held()
+      const { input } = setup({}, { send: h.send })
+      type(input(), "going out")
+      advance(SAVE_AFTER_MS)
+      fireEvent.keyDown(input(), { key: "Enter" })
+      expect(stored()).toBeNull()
+      theirs()
+      await act(async () => h.sends[0]!.ok())
+      expect(stored()!.text).toBe("the other tab's words")
+    })
+
+    it("saved a draft before this tab's send: starting the send leaves it, and so does its success", async () => {
+      const h = held()
+      const { input } = setup({}, { send: h.send })
+      type(input(), "going out")
+      advance(SAVE_AFTER_MS)
+      theirs()
+      fireEvent.keyDown(input(), { key: "Enter" })
+      expect(stored()!.text).toBe("the other tab's words")
+      await act(async () => h.sends[0]!.ok())
+      expect(stored()!.text).toBe("the other tab's words")
+    })
+
+    it("a draft restored at load and sent with no edit is taken out when the send starts, and stays out", async () => {
+      seed({ text: "from a visit before" })
+      const h = held()
+      const { input } = setup({}, { send: h.send })
+      expect(input().value).toBe("from a visit before")
+      fireEvent.keyDown(input(), { key: "Enter" })
+      expect(stored()).toBeNull()
+      await act(async () => h.sends[0]!.ok())
+      expect(stored()).toBeNull()
+    })
+
+    it("a draft restored at load, which the other tab has saved over, is left by this tab's send", async () => {
+      seed({ text: "from a visit before" })
+      const h = held()
+      const { input } = setup({}, { send: h.send })
+      theirs()
+      fireEvent.keyDown(input(), { key: "Enter" })
+      await act(async () => h.sends[0]!.ok())
+      expect(stored()!.text).toBe("the other tab's words")
+    })
+
+    it("a send that fails gives this tab's draft back over the other tab's: the last to save wins", async () => {
+      const h = held()
+      const { input } = setup({}, { send: h.send })
+      type(input(), "going out")
+      advance(SAVE_AFTER_MS)
+      fireEvent.keyDown(input(), { key: "Enter" })
+      theirs()
+      await act(async () => h.sends[0]!.fail("Cannot reach the backend."))
+      advance(SAVE_AFTER_MS)
+      expect(stored()!.text).toBe("going out")
+    })
+  })
+
   it("a paste sheet left open cannot save into the draft while the send waits, and the sent paste is not written back after success", async () => {
     const h = held()
     const { input } = setup({}, { send: h.send })

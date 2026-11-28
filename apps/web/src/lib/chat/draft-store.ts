@@ -75,6 +75,11 @@ export interface Restored {
   lost: number[]
 }
 
+/** A draft read from storage, with the text it was read from: that copy is this page's to take out when its message goes. */
+export interface Loaded extends Restored {
+  stored: string
+}
+
 /** What the error line says of images that did not finish uploading. */
 export function unfinished(lost: number[]): string {
   return lost.map((n) => `Image #${n} didn't finish uploading. Attach it again.`).join(" ")
@@ -122,7 +127,7 @@ export function removeDraft(storage: Store | null, address: string): void {
 }
 
 /** The stored draft of a terminal, or null. One that is not for this terminal, or is broken or old, is taken out of storage. */
-export function readDraft(storage: Store | null, owner: Owner, env: Env, now: number): Restored | null {
+export function readDraft(storage: Store | null, owner: Owner, env: Env, now: number): Loaded | null {
   if (!storage) return null
   let text: string | null
   try {
@@ -137,22 +142,32 @@ export function readDraft(storage: Store | null, owner: Owner, env: Env, now: nu
   } catch {
     found = null
   }
-  if (!found) removeDraft(storage, owner.address)
-  return found
+  if (!found) {
+    removeDraft(storage, owner.address)
+    return null
+  }
+  return { ...found, stored: text }
 }
 
 /**
  * Write a draft, or take its copy out when it has nothing in it. When storage will not take it (full, or blocked) the copy
- * from before is taken out too: a reload must not bring back text that has since been changed or deleted.
+ * from before is taken out too: a reload must not bring back text that has since been changed or deleted. What is stored
+ * afterwards: the text written, or null when there is nothing.
  */
-export function writeDraft(storage: Store | null, owner: Owner, draft: Draft, now: number): void {
-  if (!storage) return
+export function writeDraft(storage: Store | null, owner: Owner, draft: Draft, now: number): string | null {
+  if (!storage) return null
   const stored = encode(owner, draft, now)
   try {
-    if (stored === null) storage.removeItem(keyOf(owner.address))
-    else storage.setItem(keyOf(owner.address), JSON.stringify(stored))
+    if (stored === null) {
+      storage.removeItem(keyOf(owner.address))
+      return null
+    }
+    const text = JSON.stringify(stored)
+    storage.setItem(keyOf(owner.address), text)
+    return text
   } catch {
     removeDraft(storage, owner.address)
+    return null
   }
 }
 
@@ -209,10 +224,15 @@ export function wipeDrafts(storage: Store | null): void {
  * When drafts are written. A change is written once typing has stopped for `SAVE_AFTER_MS`, and what is waiting is written
  * when the page goes (`pagehide`). A key can be held, while its send waits for the answer: nothing is written for it, and its
  * copy is taken out, since the message has most likely gone and a draft that comes back invites a second send.
+ *
+ * Another tab of the browser may have a draft for the same terminal, in the same place. What this tab takes out, when its
+ * send starts or ends, is only the copy it wrote or read itself; one another tab has saved since stays (the last to save wins).
  */
 export class Saver {
   private waiting = new Map<string, { owner: Owner; draft: Draft; timer: ReturnType<typeof setTimeout>; late: boolean }>()
   private held = new Set<string>()
+  /** By terminal address, the text this page last wrote or read there (null: it has left nothing). */
+  private mine = new Map<string, string | null>()
   private listening = false
 
   constructor(
@@ -240,7 +260,12 @@ export class Saver {
   hold(key: string, owner: Owner): void {
     this.cancel(key)
     this.held.add(key)
-    removeDraft(this.storage(), owner.address)
+    this.takeOut(owner)
+  }
+
+  /** The page read this text from storage for the terminal (null: there was nothing): that copy is its own to take out. */
+  adopt(owner: Owner, stored: string | null): void {
+    this.mine.set(owner.address, stored)
   }
 
   /**
@@ -257,13 +282,27 @@ export class Saver {
   clear(key: string, owner: Owner): void {
     this.cancel(key)
     this.held.delete(key)
-    removeDraft(this.storage(), owner.address)
+    this.takeOut(owner)
   }
 
   /** Forget everything that is waiting or held, and write nothing (tests start from nothing). */
   reset(): void {
     for (const key of [...this.waiting.keys()]) this.cancel(key)
     this.held.clear()
+    this.mine.clear()
+  }
+
+  /** Takes the stored copy out, if it is the one this page wrote or read: one saved by another tab since stays. */
+  private takeOut(owner: Owner): void {
+    const storage = this.storage()
+    if (!storage) return
+    try {
+      if (storage.getItem(keyOf(owner.address)) !== (this.mine.get(owner.address) ?? null)) return
+    } catch {
+      return
+    }
+    removeDraft(storage, owner.address)
+    this.mine.set(owner.address, null)
   }
 
   private cancel(key: string): void {
@@ -276,7 +315,7 @@ export class Saver {
     const waiting = this.waiting.get(key)
     if (!waiting) return
     this.cancel(key)
-    writeDraft(this.storage(), waiting.owner, waiting.draft, this.now())
+    this.mine.set(waiting.owner.address, writeDraft(this.storage(), waiting.owner, waiting.draft, this.now()))
   }
 
   private listen(): void {

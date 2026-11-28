@@ -79,6 +79,7 @@ function draftFor(key: string): Draft {
   if (!owner || looked.has(key)) return BLANK
   looked.add(key)
   const found = readDraft(browserStorage(), owner, { uid: () => ++uids, url: imageUrl }, Date.now())
+  saver.adopt(owner, found?.stored ?? null)
   if (!found) return BLANK
   drafts.set(key, found.draft)
   if (found.lost.length > 0) {
