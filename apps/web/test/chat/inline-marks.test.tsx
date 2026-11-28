@@ -76,9 +76,21 @@ describe("the chips of a message that went inside", () => {
     expect(screen.getByText("1 image attached")).toBeTruthy()
   })
 
-  it("the line that counts the images stays with the chips", () => {
+  it("has no line that counts the images, since every picture has its chip", () => {
     show(row("[Image #1] [Image #2]", [{ n: 1, index: 0 }, { n: 2, index: 1 }]))
-    expect(screen.getByText("2 images attached")).toBeTruthy()
+    expect(marks()).toHaveLength(2)
+    expect(screen.queryByText(/images? attached/)).toBeNull()
+  })
+
+  it("a message with no pictures has no line either", () => {
+    show(row("hello", undefined))
+    expect(screen.queryByText(/attached/)).toBeNull()
+  })
+
+  it("a message with a picture and no chip for it (pi dropped one, or it came from the terminal) keeps the line", () => {
+    show(row("[Image #1] and [Image #2]", undefined, { images: 1 }))
+    expect(marks()).toHaveLength(0)
+    expect(screen.getByText("1 image attached")).toBeTruthy()
   })
 
   it("is plain text where there is no thread to say which terminal it is of", () => {

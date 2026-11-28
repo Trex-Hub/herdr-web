@@ -160,6 +160,7 @@ test("a pasted screenshot and a picked picture go to pi inside the message, as t
   await expect(row.getByTestId("image-mark")).toHaveText(["Image #1", "Image #2"])
   await expect(row.locator("[data-slot=bubble-content]")).toHaveText("What is wrong in Image #1 compared with Image #2 ?")
   await expect(row.getByTestId("image-mark").first()).toHaveAttribute("data-state", "ready")
+  await expect(row.getByText(/images? attached/)).toHaveCount(0) // every picture has its chip, so nothing counts them again
   await page.screenshot({ path: `${SHOTS}/dev47-bubble-light-1440.png` })
 
   await row.getByTestId("image-mark").nth(1).click()

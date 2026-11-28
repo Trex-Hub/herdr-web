@@ -31,7 +31,8 @@ export function UserRowView({ row }: { row: UserRow }) {
             <MessageText text={row.text} images={row.imageIds} inline={inline} />
           </BubbleContent>
         </Bubble>
-        {row.images > 0 && (
+        {/* Every picture of a message with `inlineImages` has its chip, so the count would say it twice. */}
+        {row.images > 0 && row.inlineImages === undefined && (
           <span className="self-end px-1 text-xs text-muted-foreground">
             {row.images} {row.images === 1 ? "image" : "images"} attached
           </span>
