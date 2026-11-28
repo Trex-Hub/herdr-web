@@ -138,7 +138,7 @@ test("reaching the top loads the older page and keeps the reader's place", async
   const viewport = page.getByTestId("thread-viewport")
   await viewport.hover()
   const items = () => page.locator("[data-slot=message-scroller-item]").count()
-  expect(await items()).toBe(39)
+  await expect(page.locator("[data-slot=message-scroller-item]")).toHaveCount(39)
   // Follow one row of the view, frame by frame, from far above the top to after the older page is in. The scroller
   // keeps the row in place: it only ever moves by what the reader's wheel moved it, never by the height of 50 rows.
   await page.evaluate(() => {

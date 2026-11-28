@@ -12,8 +12,6 @@ import { StandIn } from "./stand-in"
 const osc = (state: string) => `printf '\\033]7501;state=${state}:app=pi\\007'`
 const SHOTS = "/tmp/hw-shots"
 
-test.use({ trace: "off" })
-
 const started: string[] = []
 const stands: StandIn[] = []
 test.afterAll(() => {
@@ -89,9 +87,11 @@ class Guard {
 
 async function setup(page: Page, name: string, width = 1440, height = 900): Promise<{ stand: StandIn; guard: Guard; address: string }> {
   const folder = fs.mkdtempSync(path.join(root(), `${name}-`))
-  await addSpace({ id: `sp-${name}`, name: `${name}space`, folder })
+  const spaceId = `sp-approval-attack-${name}`
+  const spaceName = `approval-attack-${name}space`
+  await addSpace({ id: spaceId, name: spaceName, folder })
   await fs.promises.mkdir(SHOTS, { recursive: true })
-  const address = (JSON.parse(hc("run", "--bg", "--name", `${name}-agent`, "--keep", "--no-parent", "--label", `herdr.space=sp-${name}`, "--label", "herdr.seen=0", "--", "sh", "-c", `${osc("idle")}; sleep 600`)) as { address: string }).address
+  const address = (JSON.parse(hc("run", "--bg", "--name", `${name}-agent`, "--keep", "--no-parent", "--label", `herdr.space=${spaceId}`, "--label", "herdr.seen=0", "--", "sh", "-c", `${osc("idle")}; sleep 600`)) as { address: string }).address
   started.push(address)
   const stand = await StandIn.connect({ liveDir: liveDir(), terminalId: address, dir: path.join(folder, "sessions"), stepMs: 100 })
   stands.push(stand)
@@ -101,7 +101,7 @@ async function setup(page: Page, name: string, width = 1440, height = 900): Prom
   await page.goto("/login")
   await page.getByLabel("Passphrase").fill(PASSPHRASE)
   await page.getByRole("button", { name: "Sign in" }).click()
-  await page.getByTestId("space-row").filter({ hasText: `${name}space` }).click()
+  await page.getByTestId("space-row").filter({ hasText: spaceName }).click()
   await expect(page.getByTestId("view-toggle")).toBeVisible({ timeout: 10_000 })
   if (width < 640) await page.getByLabel("Collapse sidebar").click() // the 272px sidebar leaves a phone no room (DEV-38)
   await page.getByTestId("view-chat").click()

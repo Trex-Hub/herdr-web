@@ -9,6 +9,12 @@ export default defineConfig({
   timeout: 60_000,
   workers: 1,
   reporter: "list",
+  // The shell test writes version 0 of the shared core document. Run it before every other spec,
+  // regardless of filename or worker-fixture grouping (including test.use overrides).
+  projects: [
+    { name: "shell-first", testMatch: /(?:^|\/)shell\.spec\.ts$/ },
+    { name: "e2e", testIgnore: /(?:^|\/)shell\.spec\.ts$/, dependencies: ["shell-first"] },
+  ],
   globalSetup: "./e2e/global-setup.ts",
   use: { baseURL: `http://localhost:${WEB_PORT}`, trace: "retain-on-failure" },
   webServer: {

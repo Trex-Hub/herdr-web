@@ -7,7 +7,7 @@ import { StandIn } from "./stand-in"
 
 // pi's own dialogs in the chat, in a browser, against the real backend and a scratch core, with a stand-in for pi-live that sends
 // `state.waitingForUser`: the line shows, Open terminal switches the view, and the line goes when the state clears. No pi and no model.
-// (Named so that it runs after shell.spec.ts, which expects the core's herdr-app doc at version 0: this spec adds a space.)
+// This spec adds a space; the shell-first Playwright project runs shell.spec.ts before it.
 
 const osc = (state: string) => `printf '\\033]7501;state=${state}:app=pi\\007'`
 const SHOTS = "/tmp/hw-shots"
