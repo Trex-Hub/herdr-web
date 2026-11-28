@@ -66,33 +66,33 @@ test.afterEach(() => {
   if (address) { try { hc("kill", address) } catch { /* already ended */ } }
 })
 
-test.describe("phone", () => {
-  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
-  test("a focused box refuses input and duplicate sends while an answer waits", async ({ page }) => {
-    const release = holdSends()
-    try {
-      await open(page, true)
-      await input(page).tap()
-      await page.keyboard.type("phone message")
-      await expect(input(page)).toBeFocused()
-      await page.getByTestId("send").tap()
-      await expect.poll(() => held.length).toBe(1)
-      await expect(input(page)).toHaveAttribute("readonly", "")
-      await input(page).tap()
-      await page.keyboard.type(" unwanted")
-      await page.keyboard.press("ControlOrMeta+Enter")
-      await page.keyboard.press("ControlOrMeta+Enter")
-      await expect(page.getByTestId("send")).toBeDisabled()
-      await expect(input(page)).toHaveValue("phone message")
-      expect(sends().map((a) => a.text)).toEqual(["phone message"])
-      release()
-      await expect(input(page)).toHaveValue("")
-      await expect(input(page)).toBeEditable()
-      await page.reload()
-      await chat(page)
-      await expect(input(page)).toHaveValue("")
-    } finally { release() }
-  })
+test("on a phone a focused box refuses input and duplicate sends while an answer waits", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+  const release = holdSends()
+  try {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"])
+    const page = await context.newPage()
+    await open(page, true)
+    await input(page).tap()
+    await page.keyboard.type("phone message")
+    await expect(input(page)).toBeFocused()
+    await page.getByTestId("send").tap()
+    await expect.poll(() => held.length).toBe(1)
+    await expect(input(page)).toHaveAttribute("readonly", "")
+    await input(page).tap()
+    await page.keyboard.type(" unwanted")
+    await page.keyboard.press("ControlOrMeta+Enter")
+    await page.keyboard.press("ControlOrMeta+Enter")
+    await expect(page.getByTestId("send")).toBeDisabled()
+    await expect(input(page)).toHaveValue("phone message")
+    expect(sends().map((a) => a.text)).toEqual(["phone message"])
+    release()
+    await expect(input(page)).toHaveValue("")
+    await expect(input(page)).toBeEditable()
+    await page.reload()
+    await chat(page)
+    await expect(input(page)).toHaveValue("")
+  } finally { release(); await context.close() }
 })
 
 test("a paste sheet keeps its edit and does not send on the shortcut", async ({ page }) => {
