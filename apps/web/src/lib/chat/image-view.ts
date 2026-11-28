@@ -59,8 +59,18 @@ const subscribe = (listener: () => void) => {
  * lifetime is over by this page's clock), or a fetch was answered 404.
  */
 export function useExpired(ref: ImageRef, now: () => number = Date.now): boolean {
-  const learned = useSyncExternalStore(subscribe, () => gone.has(ref.id), () => false)
+  const learned = useGone(ref.id)
   return learned || ref.expiresAt === null || ref.expiresAt <= now()
+}
+
+/** Whether a fetch of this picture was answered 404. For a picture that is not in a row, so there is no `expiresAt` to read (a chip in the composer). */
+export function useGone(id: string | null): boolean {
+  return useSyncExternalStore(subscribe, () => id !== null && gone.has(id), () => false)
+}
+
+/** A picture did not load: if the backend says it is gone, remember that. */
+export async function learnIfGone(id: string, fetchImpl: typeof fetch = fetch, base: string = backendUrl()): Promise<void> {
+  if ((await whyNotLoaded(id, fetchImpl, base)) === "expired") markGone(id)
 }
 
 /** Where a picture is fetched from: the backend, with the sign-in cookie (the cookie is `SameSite=Lax`, which an `<img>` on the same site carries). */

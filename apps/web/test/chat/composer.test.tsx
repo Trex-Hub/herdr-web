@@ -39,7 +39,7 @@ const touch = (coarse = true) => vi.stubGlobal("matchMedia", pointerQuery(coarse
 function setup(over: Partial<ComposerProps> = {}, actions: Partial<ChatActions> = {}) {
   const a = fakeActions(actions)
   const onShowTerminal = vi.fn()
-  const props: ComposerProps = { actions: a, capabilities: noCaps, live: live(), disabledReason: null, draftKey: "t1", onShowTerminal, ...over }
+  const props: ComposerProps = { actions: a, capabilities: noCaps, live: live(), disabledReason: null, draftKey: "t1", created: 1, onShowTerminal, ...over }
   const view = render(<Composer {...props} />)
   const input = () => screen.getByTestId("composer-input") as HTMLTextAreaElement
   return { a, onShowTerminal, input, view, props }

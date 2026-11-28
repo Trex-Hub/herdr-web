@@ -10,7 +10,7 @@ import { askRow, assistant, fakeActions, feeder, live, questionAsk, snapshot, to
 
 const confirm = { kind: "confirm", title: "Deploy?" }
 const mount = (store: ThreadStore, onShowTerminal: () => void = () => {}) =>
-  render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={onShowTerminal} />)
+  render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={onShowTerminal} />)
 const after = (ms: number) =>
   act(() => {
     vi.advanceTimersByTime(ms)

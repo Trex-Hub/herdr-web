@@ -25,7 +25,7 @@ function held() {
 
 function setup(over: Partial<ComposerProps> = {}, actions: Partial<ChatActions> = {}) {
   const a = fakeActions(actions)
-  const props: ComposerProps = { actions: a, capabilities: noCaps, live: live(), disabledReason: null, draftKey: "t1", onShowTerminal: vi.fn(), ...over }
+  const props: ComposerProps = { actions: a, capabilities: noCaps, live: live(), disabledReason: null, draftKey: "t1", created: 1, onShowTerminal: vi.fn(), ...over }
   const view = render(<Composer {...props} />)
   const input = () => screen.getByTestId("composer-input") as HTMLTextAreaElement
   return { a, input, view, props }

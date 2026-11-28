@@ -8,7 +8,7 @@ import { assistant, fakeActions, feeder, identity, live, manualStore, snapshot, 
 import { ThreadStore } from "@/lib/chat/thread-store"
 
 const mount = (store: ThreadStore, actions = fakeActions(), disabledReason: string | null = null) =>
-  render(<ChatView store={store} actions={actions} disabledReason={disabledReason} draftKey="t1" onShowTerminal={() => {}} />)
+  render(<ChatView store={store} actions={actions} disabledReason={disabledReason} draftKey="t1" created={1} onShowTerminal={() => {}} />)
 
 describe("empty thread", () => {
   it("shows the agent's name and folder, and the composer", () => {

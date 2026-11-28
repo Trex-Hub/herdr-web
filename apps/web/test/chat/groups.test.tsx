@@ -67,7 +67,7 @@ describe("groupRows", () => {
   })
 })
 
-const mount = (store: ThreadStore) => render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />)
+const mount = (store: ThreadStore) => render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />)
 const trigger = () => screen.getByTestId("group-trigger")
 
 describe("a group in the thread", () => {

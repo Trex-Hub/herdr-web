@@ -9,7 +9,7 @@ import { ThreadStore } from "@/lib/chat/thread-store"
 import { askRow, assistant, batchAsk, fakeActions, feeder, live, questionAsk, singleDetails, snapshot, tool, user } from "./helpers"
 
 const blue = { kind: "selection", selections: ["Blue"] }
-const mount = (store: ThreadStore) => render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />)
+const mount = (store: ThreadStore) => render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />)
 const alone = (row: Row) => render(<RowView row={row} end={false} fullResult={async () => ""} />)
 const line = () => screen.getByTestId("ask-line").textContent
 const stateOf = () => screen.getByTestId("row-ask").getAttribute("data-ask-state")

@@ -281,7 +281,7 @@ export function DevChat() {
             </Button>
           </div>
         ) : (
-          <ChatView key={`${scenario}-${run}`} store={store} actions={actions} disabledReason={disabled ? "Disconnected from the backend. Nothing is queued." : null} draftKey={`dev-${identity.terminalId}`} onShowTerminal={() => setView("terminal")} />
+          <ChatView key={`${scenario}-${run}`} store={store} actions={actions} disabledReason={disabled ? "Disconnected from the backend. Nothing is queued." : null} draftKey={`dev-${identity.terminalId}`} created={0} onShowTerminal={() => setView("terminal")} />
         )}
       </div>
     </div>

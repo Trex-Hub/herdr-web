@@ -144,7 +144,7 @@ describe("the todo panel", () => {
 })
 
 describe("the card in the chat", () => {
-  const mount = (store: ThreadStore) => render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />)
+  const mount = (store: ThreadStore) => render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />)
 
   it("is above the composer, only while there is a list", () => {
     const store = new ThreadStore(snapshot([user("u1")], { todos: list(t(1, "pending")) }))

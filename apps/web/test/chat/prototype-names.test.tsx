@@ -11,7 +11,7 @@ import { assistant, fakeActions, feeder, live, snapshot, tool, user } from "./he
 const NAMES = ["constructor", "toString", "hasOwnProperty", "__proto__"]
 
 const mount = (store: ThreadStore) =>
-  render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />)
+  render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />)
 
 describe("names that an Object has already", () => {
   it("a finished tool row shows the default icon", () => {

@@ -92,8 +92,8 @@ test("a long paste at the message boundary reaches pi with its whitespace intact
   expect(sent?.op === "send" && sent.text).toBe(text)
 })
 
-// Pre-existing draft-store race; DEV-46 will address it.
-test.fixme("text and a paste added while a send is pending survive its success", async ({ page }) => {
+// DEV-46: the box takes nothing while a send waits, so nothing typed or pasted in that time is half-taken, and success clears it.
+test("while a send waits the box takes nothing, and after its success it is empty and takes input again", async ({ page }) => {
   await open(page)
   holdSend()
   await input(page).fill("first")
@@ -102,16 +102,20 @@ test.fixme("text and a paste added while a send is pending survive its success",
   await input(page).press("End")
   await page.keyboard.type(" second ")
   await paste(page, payload)
-  await expect(page.getByTestId("paste-chip")).toHaveCount(1)
+  await expect(input(page)).toHaveValue("first")
+  await expect(page.getByTestId("paste-chip")).toHaveCount(0)
+  await expect(page.getByTestId("send")).toBeDisabled()
   const response = page.waitForResponse((r) => r.url().includes("/api/chat/send") && r.request().method() === "POST")
   releaseSend()
   expect((await response).ok()).toBe(true)
-  await expect(input(page)).toHaveValue(/second/)
-  await expect(page.getByTestId("paste-chip")).toHaveCount(1)
+  await expect(input(page)).toHaveValue("")
+  await expect(input(page)).toBeEditable()
+  await input(page).click()
+  await page.keyboard.type("second")
+  await expect(input(page)).toHaveValue("second")
 })
 
-// Pre-existing draft-store race; DEV-46 will address it.
-test.fixme("a send that succeeds after switching to the terminal does not restore the sent draft", async ({ page }) => {
+test("a send that succeeds after switching to the terminal does not restore the sent draft", async ({ page }) => {
   await open(page)
   holdSend()
   await input(page).fill("first ")

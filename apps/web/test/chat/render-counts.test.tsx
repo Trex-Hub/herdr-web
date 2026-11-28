@@ -28,7 +28,7 @@ describe("the smoothness rule: only the live row renders while a reply is writte
     const { store, frame } = manualStore(snapshot(thread(25)))
     let commits = 0
     store.subscribe(() => commits++)
-    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />)
+    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />)
     for (let i = 0; i < 25; i++) expect(renders.get(`finished answer ${i}`)).toBe(1) // each once, on mount
     renders.clear()
 
@@ -57,7 +57,7 @@ describe("the smoothness rule: only the live row renders while a reply is writte
   it("an update that changes one row renders that row and no other", () => {
     const rows = thread(20)
     const { store, frame } = manualStore(snapshot(rows))
-    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />)
+    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />)
     renders.clear()
     store.apply({ type: "update", seq: 2, rows: [assistant("a5", "finished answer 5, edited")] })
     act(() => frame())
@@ -68,7 +68,7 @@ describe("the smoothness rule: only the live row renders while a reply is writte
   it("a row that arrives unchanged (the same row sent again) does not render", () => {
     const rows = thread(10)
     const { store, frame } = manualStore(snapshot(rows))
-    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />)
+    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />)
     renders.clear()
     store.apply({ type: "update", seq: 2, rows: [{ ...rows[3]! }, { ...rows[7]! }], live: live({ working: true }) }) // the last reply keeps its footer as the agent starts working
     act(() => frame())
@@ -77,7 +77,7 @@ describe("the smoothness rule: only the live row renders while a reply is writte
 
   it("the finished row that replaces the live reply renders once, the older rows not at all", () => {
     const { store, frame } = manualStore(snapshot(thread(10)))
-    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />)
+    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />)
     store.apply({ type: "update", seq: 2, live: live({ working: true, reply: { blocks: [{ kind: "text", text: "the new answer" }] } }) })
     act(() => frame())
     renders.clear()

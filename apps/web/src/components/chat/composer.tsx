@@ -1,7 +1,7 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { ArrowUp, ClipboardPaste, Plus, Square, Terminal, X } from "lucide-react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { ArrowUp, ClipboardPaste, Image as ImageIcon, Plus, Square, Terminal, X } from "lucide-react"
 import type { Capabilities, Live } from "@herdr-web/agents/rows"
 import { MAX_MESSAGE_CHARS } from "@herdr-web/protocol"
 import { ImageViewer } from "@/components/chat/image-viewer"
@@ -13,31 +13,89 @@ import { InputGroup, InputGroupAddon, InputGroupTextarea } from "@/components/ui
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { sentence, type ChatActions } from "@/lib/chat/actions"
 import { blankDraft, change, chipsInOrder, dropImage, grouped, imagesInOrder, insertImage, insertPaste, inlinePaste, isLongPaste, MAX_IMAGES, normalizeNewlines, outgoing, outgoingImages, pasteLabel, pastesInOrder, patchImage, removeImage, removePaste, savePaste, uploading, type Attached, type Draft, type Edit } from "@/lib/chat/draft"
+import { browserStorage, readDraft, Saver, sweepDrafts, unfinished, wipeDrafts, type Owner } from "@/lib/chat/draft-store"
 import { capitalise, formatTokens, parseSlash } from "@/lib/chat/format"
+import { imageUrl, learnIfGone, useGone } from "@/lib/chat/image-view"
 import { ACCEPT, hasFiles, prepare, sortFiles, TOO_MANY } from "@/lib/chat/images"
 import { returnSends, useReturnKey, useTouchDevice } from "@/lib/return-key"
 
-/** Drafts live in memory only, per agent, so moving between panes does not lose what was typed, pasted or attached. */
+/**
+ * The store of drafts, per agent, so moving between panes does not lose what was typed, pasted or attached. They are kept in
+ * localStorage too (draft-store.ts), so a reload does not either. A draft is read from here by the composer showing it, and
+ * what a send's answer or an upload's end does to a draft it does by key, whether or not a composer is showing it.
+ */
 const drafts = new Map<string, Draft>()
+
+/** What the composer of a key is for: the draft's key in memory is the terminal's address with the time it was created. */
+const owners = new Map<string, Owner>()
+const slotOf = (owner: Owner): string => {
+  const key = `${owner.created}@${owner.address}`
+  owners.set(key, owner)
+  return key
+}
+
+/** What a terminal with no draft shows. One object, so that reading it again is not a change. */
+const BLANK = blankDraft()
+
+/** Keys whose stored draft has been looked for. */
+const looked = new Set<string>()
+
+/** Keys whose message is on its way: nothing in them can be changed until the backend has answered. */
+const waiting = new Set<string>()
+
+const listeners = new Map<string, Set<() => void>>()
+function subscribe(key: string, listener: () => void): () => void {
+  let set = listeners.get(key)
+  if (!set) listeners.set(key, (set = new Set()))
+  set.add(listener)
+  return () => void set.delete(listener)
+}
+const notify = (key: string) => {
+  for (const listener of [...(listeners.get(key) ?? [])]) listener()
+}
 
 /** The composer on screen for a draft, which an upload that ends while it is there reaches. */
 interface View {
-  set(draft: Draft): void
   fail(message: string): void
 }
 const views = new Map<string, View>()
 
-/** What an upload failed with while its composer was not on screen, kept for the draft until that composer is back. */
+/** What an upload failed with while its composer was not on screen, kept for the draft until that composer is back. Not stored. */
 const notices = new Map<string, string>()
 
 /** Counts up for the life of the page: one image's name, whatever number its marker has. */
 let uids = 0
 
-/** Keep the draft, and let go of the object URL of each image it no longer has. */
+const saver = new Saver()
+
+/**
+ * The draft of a key: the one in memory, else the one stored for this terminal, else a blank one. Storage is read the
+ * first time only. A stored image that did not finish uploading has lost its marker, and says so when the composer is shown.
+ */
+function draftFor(key: string): Draft {
+  const known = drafts.get(key)
+  if (known) return known
+  const owner = owners.get(key)
+  if (!owner || looked.has(key)) return BLANK
+  looked.add(key)
+  const found = readDraft(browserStorage(), owner, { uid: () => ++uids, url: imageUrl }, Date.now())
+  if (!found) return BLANK
+  drafts.set(key, found.draft)
+  if (found.lost.length > 0) {
+    notices.set(key, unfinished(found.lost))
+    saver.schedule(key, owner, found.draft) // the copy in storage still has them
+  }
+  return found.draft
+}
+
+/** Keep the draft, let go of the object URL of each image it no longer has, and tell whoever shows it. */
 function keep(key: string, next: Draft) {
   const before = drafts.get(key)
   drafts.set(key, next)
   for (const image of before?.images ?? []) if (!next.images.some((i) => i.uid === image.uid)) URL.revokeObjectURL(image.url)
+  const owner = owners.get(key)
+  if (owner) saver.schedule(key, owner, next)
+  notify(key)
 }
 
 /** A change to a draft that does not come from the composer's own handlers: an upload's progress, its end. */
@@ -47,7 +105,40 @@ function update(key: string, f: (draft: Draft) => Draft) {
   const next = f(before)
   if (next === before) return
   keep(key, next)
-  views.get(key)?.set(next)
+}
+
+/** Say a sentence about a draft: in the error line of its composer if one is showing, else when one is back. */
+function say(key: string, why: string) {
+  const view = views.get(key)
+  if (view) view.fail(why)
+  else {
+    const said = notices.get(key)
+    if (!said?.includes(why)) notices.set(key, said ? `${said} ${why}` : why)
+  }
+}
+
+/** The message of a draft goes: nothing in it can change until the answer, and no copy of it is kept in storage. */
+function startSend(key: string) {
+  waiting.add(key)
+  const owner = owners.get(key)
+  if (owner) saver.hold(key, owner)
+  notify(key)
+}
+
+/** The answer was yes: the draft is gone, in memory and in storage, whoever is showing it. */
+function sent(key: string) {
+  waiting.delete(key)
+  const owner = owners.get(key)
+  if (owner) saver.clear(key, owner)
+  keep(key, blankDraft())
+}
+
+/** The answer was no: the draft is as it was, open to changes again, and is written again. */
+function notSent(key: string) {
+  waiting.delete(key)
+  const owner = owners.get(key)
+  if (owner) saver.release(key, owner, draftFor(key))
+  notify(key)
 }
 
 /** Prepare a file and put it up; the chip is the draft's `uid` image. When it fails the image and its marker go, and the composer says why: now, or when it is back. */
@@ -60,20 +151,33 @@ async function upload(key: string, actions: ChatActions, uid: number, file: File
     // Not told of an image that is no longer in the draft: it was sent, or the draft cleared, while it went up.
     if (!drafts.get(key)?.images.some((i) => i.uid === uid)) return
     update(key, (d) => dropImage(d, uid))
-    const why = sentence(e)
-    const view = views.get(key)
-    if (view) view.fail(why)
-    else {
-      const said = notices.get(key)
-      if (!said?.includes(why)) notices.set(key, said ? `${said} ${why}` : why)
-    }
+    say(key, sentence(e))
   }
 }
 
-export const clearDrafts = () => {
-  for (const draft of drafts.values()) for (const image of draft.images) URL.revokeObjectURL(image.url)
+/** What a reload does to the page: everything in memory goes, and storage stays as it is. */
+export const forgetDrafts = () => {
   drafts.clear()
   notices.clear()
+  looked.clear()
+  waiting.clear()
+  saver.reset()
+  swept = false
+}
+
+/** Nothing kept, in memory or in storage (tests start from nothing). */
+export const clearDrafts = () => {
+  for (const draft of drafts.values()) for (const image of draft.images) URL.revokeObjectURL(image.url)
+  forgetDrafts()
+  wipeDrafts(browserStorage())
+}
+
+/** Drafts not saved for 7 days go when the page has loaded: with the first composer that is shown. */
+let swept = false
+function sweepOnce() {
+  if (swept) return
+  swept = true
+  sweepDrafts(browserStorage(), Date.now())
 }
 
 const MAX_LINES = 8
@@ -158,13 +262,30 @@ function Chooser({ label, testId, items, current, onChoose, onError, disabled }:
 /** An image in the chip row: its thumbnail, its marker's number and name, a bar while it goes up, and Remove. */
 function ImageChip({ image, disabled, onOpen, onRemove }: { image: Attached; disabled: boolean; onOpen: () => void; onRemove: () => void }) {
   const up = image.id === null
+  // Gone from the backend: one that came back from a reload and was answered 404.
+  const expired = useGone(image.id)
+  const [broken, setBroken] = useState(false)
   const label = `Image #${image.n}`
   return (
-    <span data-testid="image-chip" data-n={image.n} data-state={up ? "uploading" : "ready"} className="relative inline-flex h-9 max-w-full items-center overflow-hidden rounded-lg border border-border bg-muted/60 text-xs font-normal text-foreground">
+    <span data-testid="image-chip" data-n={image.n} data-state={up ? "uploading" : expired ? "expired" : "ready"} className="relative inline-flex h-9 max-w-full items-center overflow-hidden rounded-lg border border-border bg-muted/60 text-xs font-normal text-foreground">
       <button type="button" data-testid="image-chip-open" className="flex h-full min-w-0 items-center gap-1.5 rounded-l-lg pr-1 pl-1.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50" onClick={onOpen}>
-        <img src={image.url} alt="" data-testid="image-chip-thumb" className={cn("size-6 shrink-0 rounded-md object-cover", up && "opacity-60")} />
-        <span className="truncate">
-          {label} <span className="text-muted-foreground">· {image.name}</span>
+        {expired || broken ? (
+          <ImageIcon data-testid="image-chip-icon" className="size-6 shrink-0 rounded-md p-1 text-muted-foreground" />
+        ) : (
+          <img
+            src={image.url}
+            alt=""
+            data-testid="image-chip-thumb"
+            className={cn("size-6 shrink-0 rounded-md object-cover", up && "opacity-60")}
+            // A picture from the backend that does not load: gone, or just not reachable, which the backend's answer says.
+            onError={() => {
+              setBroken(true)
+              if (image.id !== null) void learnIfGone(image.id)
+            }}
+          />
+        )}
+        <span className={cn("truncate", expired && "text-muted-foreground")}>
+          {label} <span className="text-muted-foreground">· {expired ? "expired" : image.name}</span>
         </span>
       </button>
       <button type="button" data-testid="image-chip-remove" aria-label={`Remove ${label}`} disabled={disabled} className="flex h-full w-9 shrink-0 items-center justify-center rounded-r-lg text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none" onClick={onRemove}>
@@ -187,24 +308,28 @@ export interface ComposerProps {
   disabledReason: string | null
   /** The agent this composer is for: its draft is kept under it. */
   draftKey: string
+  /** When that terminal was created (`created_ms`): a draft stored for the same address and another time is another agent's, and is not used. */
+  created: number
   /** Switch the pane to the terminal view. */
   onShowTerminal: () => void
 }
 
-export function Composer({ actions, capabilities, live, disabledReason, draftKey, onShowTerminal }: ComposerProps) {
-  const [draft, setDraft] = useState<Draft>(() => drafts.get(draftKey) ?? blankDraft())
+export function Composer({ actions, capabilities, live, disabledReason, draftKey, created, onShowTerminal }: ComposerProps) {
+  const key = slotOf({ address: draftKey, created })
+  const follow = useMemo(() => (listener: () => void) => subscribe(key, listener), [key])
+  // The server renders a blank box: a page that is hydrated reads the stored draft once it has, and one that is not (the real app) reads it at once.
+  const draft = useSyncExternalStore(follow, () => draftFor(key), () => BLANK)
+  const sending = useSyncExternalStore(follow, () => waiting.has(key), () => false)
   const text = draft.text
   const [dropping, setDropping] = useState(false) // a drag with files is over the composer
   const [editing, setEditing] = useState<number | null>(null) // the paste open in the sheet
   const [viewing, setViewing] = useState<number | null>(null) // the image open in the viewer
   const [tooLong, setTooLong] = useState<number | null>(null) // the length of the message that was too long to send
-  const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selectorError, setSelectorError] = useState<string | null>(null)
   const [typed, setTyped] = useState<string | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
-  const sendingRef = useRef(false)
   const caret = useRef<number | null>(null)
   const dragDepth = useRef(0) // dragenter and dragleave come in pairs for every child the drag passes over
   const focused = useRef(false) // the box has had a caret since it was shown; before that its selection means nothing
@@ -215,20 +340,23 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
   // the backend's own words come first (pi-live missing or control off), then the generic one
   const reason = disabledReason ?? capabilities.disabled ?? (capabilities.send ? null : "This agent cannot take messages.")
   const disabled = reason !== null
+  // While a send waits for its answer the box takes nothing: not typing, a paste, a drop, the picker, nor a chip's remove.
+  const frozen = disabled || sending
 
-  // Uploads that end while this is on screen come in through here. One that ended while it was not has left its sentence.
+  // Things that end while this is on screen come in through here: an upload, a send. One that ended while it was not has left its sentence.
   useEffect(() => {
-    const view: View = { set: setDraft, fail: setError }
-    views.set(draftKey, view)
-    const said = notices.get(draftKey)
+    sweepOnce()
+    const view: View = { fail: setError }
+    views.set(key, view)
+    const said = notices.get(key)
     if (said !== undefined) {
-      notices.delete(draftKey)
+      notices.delete(key)
       setError(said)
     }
     return () => {
-      if (views.get(draftKey) === view) views.delete(draftKey)
+      if (views.get(key) === view) views.delete(key)
     }
-  }, [draftKey])
+  }, [key])
 
   // Grows with the text, up to about eight lines. A caret an edit asked for is set once the new text is in.
   useLayoutEffect(() => {
@@ -246,14 +374,12 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
   }, [text])
 
   // What the handlers edit: the draft as it is now, which an upload that has just moved on may have changed before this render.
-  const latest = (): Draft => drafts.get(draftKey) ?? draft
+  const latest = (): Draft => draftFor(key)
 
-  const commit = (next: Draft) => {
-    keep(draftKey, next)
-    setDraft(next)
-  }
+  const commit = (next: Draft) => keep(key, next)
 
   const apply = (edit: Edit) => {
+    if (waiting.has(key)) return // a send is waiting for its answer
     caret.current = edit.caret
     commit(edit.draft)
     setTooLong(null)
@@ -265,7 +391,7 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
    * A paste takes the place of what is selected; a drop or the picker adds at the caret.
    */
   const add = (files: File[], replace: boolean) => {
-    if (files.length === 0 || disabled) return
+    if (files.length === 0 || disabled || waiting.has(key)) return
     const now = latest()
     const { accepted, refusals } = sortFiles(files, imagesInOrder(now).length, now.nextImage)
     setError(refusals)
@@ -283,13 +409,13 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
     }
     apply(edit)
     if (typed) setTyped(null)
-    for (const { uid, file } of ups) void upload(draftKey, actions, uid, file)
+    for (const { uid, file } of ups) void upload(key, actions, uid, file)
   }
 
   const submit = async () => {
     const now = latest()
     const message = outgoing(now) // every paste in full, where its token is; only typed text is trimmed
-    if (message.trim() === "" || disabled || sendingRef.current || uploading(now)) return
+    if (message.trim() === "" || disabled || waiting.has(key) || uploading(now)) return
     // A marker that came back (typed again, or put back by an undo) can make it more than the box lets you add.
     if (imagesInOrder(now).length > MAX_IMAGES) {
       setError(TOO_MANY)
@@ -300,9 +426,8 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
       setTooLong(message.length)
       return
     }
-    sendingRef.current = true
+    startSend(key)
     setTooLong(null)
-    setSending(true)
     setError(null)
     const slash = parseSlash(message)
     // The backend's answer to a command comes when core has typed it and pi has taken it up, a few seconds on: the note is there from the start.
@@ -310,14 +435,12 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
     try {
       const images = outgoingImages(now)
       await (images.length > 0 ? actions.send(message, images) : actions.send(message))
-      commit(blankDraft())
+      sent(key) // through the store, by its key: this composer may not be on screen any more
       if (slash?.opensPicker) onShowTerminal()
     } catch (e) {
       setTyped(null)
-      setError(sentence(e)) // the text stays
-    } finally {
-      sendingRef.current = false
-      setSending(false)
+      notSent(key)
+      say(key, sentence(e)) // the text stays
     }
   }
 
@@ -341,6 +464,7 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
   const sheetPaste = editing === null ? null : (pastesInOrder(draft).find((p) => p.n === editing) ?? null)
   const viewed = viewing === null ? null : (imagesInOrder(draft).find((i) => i.n === viewing) ?? null)
   const busy = uploading(draft)
+  const viewedGone = useGone(viewed?.id ?? null)
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-3" data-testid="composer" data-disabled={disabled}>
       {reason && (
@@ -363,12 +487,12 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
           if (!hasFiles(e.dataTransfer)) return
           e.preventDefault()
           dragDepth.current++
-          if (!disabled) setDropping(true)
+          if (!frozen) setDropping(true)
         }}
         onDragOver={(e) => {
           if (!hasFiles(e.dataTransfer)) return
           e.preventDefault() // what makes it a place to drop
-          e.dataTransfer.dropEffect = disabled ? "none" : "copy"
+          e.dataTransfer.dropEffect = frozen ? "none" : "copy"
         }}
         onDragLeave={(e) => {
           if (!hasFiles(e.dataTransfer)) return
@@ -393,16 +517,16 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
             {chips.map((chip) =>
               chip.kind === "paste" ? (
                 <span key={`p${chip.paste.n}`} data-testid="paste-chip" data-n={chip.paste.n} className="inline-flex h-9 max-w-full items-center rounded-lg border border-border bg-muted/60 text-xs font-normal text-foreground">
-                  <button type="button" data-testid="paste-chip-open" disabled={disabled} className="flex h-full min-w-0 items-center gap-1.5 rounded-l-lg pr-1 pl-2.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none" onClick={() => setEditing(chip.paste.n)}>
+                  <button type="button" data-testid="paste-chip-open" disabled={frozen} className="flex h-full min-w-0 items-center gap-1.5 rounded-l-lg pr-1 pl-2.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none" onClick={() => setEditing(chip.paste.n)}>
                     <ClipboardPaste className="size-3.5 shrink-0 text-muted-foreground" />
                     <span className="truncate">{pasteLabel(chip.paste)}</span>
                   </button>
-                  <button type="button" data-testid="paste-chip-remove" aria-label={`Remove ${pasteLabel(chip.paste)}`} disabled={disabled} className="flex h-full w-9 shrink-0 items-center justify-center rounded-r-lg text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none" onClick={() => apply(removePaste(latest(), chip.paste.n))}>
+                  <button type="button" data-testid="paste-chip-remove" aria-label={`Remove ${pasteLabel(chip.paste)}`} disabled={frozen} className="flex h-full w-9 shrink-0 items-center justify-center rounded-r-lg text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none" onClick={() => apply(removePaste(latest(), chip.paste.n))}>
                     <X className="size-3.5" />
                   </button>
                 </span>
               ) : (
-                <ImageChip key={`i${chip.image.n}`} image={chip.image} disabled={disabled} onOpen={() => setViewing(chip.image.n)} onRemove={() => apply(removeImage(latest(), chip.image.n))} />
+                <ImageChip key={`i${chip.image.n}`} image={chip.image} disabled={frozen} onOpen={() => setViewing(chip.image.n)} onRemove={() => apply(removeImage(latest(), chip.image.n))} />
               ),
             )}
           </InputGroupAddon>
@@ -415,6 +539,7 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
           enterKeyHint={returnSendsNow ? "send" : "enter"}
           value={text}
           disabled={disabled}
+          readOnly={sending}
           onFocus={() => (focused.current = true)}
           placeholder={reason ?? (live.working ? "Steer the agent…" : "Message the agent…")}
           className="min-h-10 resize-none text-[15px] leading-[1.6]"
@@ -449,7 +574,7 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
           }}
         />
         <InputGroupAddon align="block-end" className="gap-1">
-          <Button variant="ghost" size="icon-sm" aria-label="Attach images" data-testid="attach" disabled={disabled} onClick={() => picker.current?.click()}>
+          <Button variant="ghost" size="icon-sm" aria-label="Attach images" data-testid="attach" disabled={frozen} onClick={() => picker.current?.click()}>
             <Plus />
           </Button>
           <input
@@ -499,7 +624,7 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
           onClose={() => setEditing(null)}
         />
       )}
-      {viewed && <ImageViewer key={viewed.uid} label={`Image #${viewed.n}`} src={viewed.url} note={viewed.name} onClose={() => setViewing(null)} />}
+      {viewed && <ImageViewer key={viewed.uid} label={`Image #${viewed.n}`} src={viewed.url} id={viewed.id ?? undefined} expired={viewedGone} note={viewed.name} onClose={() => setViewing(null)} />}
       {shownError && (
         <p role="alert" data-testid="composer-error" className="pt-1 text-xs text-destructive">
           {shownError}

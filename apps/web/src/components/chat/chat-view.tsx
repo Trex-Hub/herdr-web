@@ -75,11 +75,13 @@ export interface ChatViewProps {
   disabledReason: string | null
   /** The agent's draft is kept under this. */
   draftKey: string
+  /** When that terminal was created (`created_ms`): a stored draft goes only into the terminal it was written for. */
+  created: number
   onShowTerminal: () => void
 }
 
 /** The thread, what is waiting to be taken, and the composer (the open guardrails prompt or question, while there is one). */
-export function ChatView({ store, actions, disabledReason, draftKey, onShowTerminal }: ChatViewProps) {
+export function ChatView({ store, actions, disabledReason, draftKey, created, onShowTerminal }: ChatViewProps) {
   const identity = useThread(store, (s) => s.identity)
   const empty = useThread(store, (s) => s.rows.length === 0 && s.live.reply === null && !s.live.working && s.live.waiting === null)
   const live = useThread(store, (s) => s.live)
@@ -96,7 +98,7 @@ export function ChatView({ store, actions, disabledReason, draftKey, onShowTermi
       ) : live.asks.length > 0 ? (
         <AskPanel asks={live.asks} actions={actions} capabilities={capabilities} disabledReason={disabledReason} />
       ) : (
-        <Composer actions={actions} capabilities={capabilities} live={live} disabledReason={disabledReason} draftKey={draftKey} onShowTerminal={onShowTerminal} />
+        <Composer actions={actions} capabilities={capabilities} live={live} disabledReason={disabledReason} draftKey={draftKey} created={created} onShowTerminal={onShowTerminal} />
       )}
     </div>
   )

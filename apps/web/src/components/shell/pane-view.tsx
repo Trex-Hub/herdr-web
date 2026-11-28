@@ -89,7 +89,7 @@ function ChatSide({ terminal, away, onShowTerminal }: { terminal: Terminal; away
   const reason = awayReason(away) ?? (gone ? PI_GONE : null)
   return (
     <div data-testid="chat-side" data-stale={gone || away !== null} className={cn("flex min-h-0 flex-1 flex-col", gone && "opacity-70")}>
-      <ChatView store={entry.store} actions={actions} disabledReason={reason} draftKey={terminal.address} onShowTerminal={onShowTerminal} />
+      <ChatView store={entry.store} actions={actions} disabledReason={reason} draftKey={terminal.address} created={terminal.created_ms} onShowTerminal={onShowTerminal} />
     </div>
   )
 }

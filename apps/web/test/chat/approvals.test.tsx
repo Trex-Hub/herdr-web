@@ -207,7 +207,7 @@ describe("the card", () => {
 describe("in the chat", () => {
   it("takes the composer's place and the line goes under its call; the terminal line stays hidden", () => {
     const store = new ThreadStore(snapshot([tool("c1", { callId: "c1", name: "bash", status: "running", result: null })], { live: live({ working: true, approvals: [commandApproval("g", "rm -rf x", "c1")], waiting: { kind: "custom", title: "Dangerous command" } }) }))
-    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="k" onShowTerminal={() => {}} />)
+    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="k" created={1} onShowTerminal={() => {}} />)
     expect(screen.queryByTestId("composer")).toBeNull()
     expect(screen.getByTestId("approval-panel")).toBeTruthy()
     expect(screen.getByTestId("approval-line").textContent).toBe("Awaiting approval")

@@ -86,7 +86,7 @@ describe("the Return key menu", () => {
     render(
       <>
         <ReturnKeyMenu />
-        <Composer actions={actions} capabilities={noCaps} live={live()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />
+        <Composer actions={actions} capabilities={noCaps} live={live()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />
       </>,
     )
     const input = screen.getByTestId("composer-input") as HTMLTextAreaElement
