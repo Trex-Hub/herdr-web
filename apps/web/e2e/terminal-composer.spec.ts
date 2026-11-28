@@ -221,7 +221,7 @@ test("a message of more than 100,000 characters is not sent, and says so; the lo
   await input(page).click()
   await paste(page, fits)
   await page.keyboard.press("Enter")
-  await expect.poll(() => sent().slice(before).map((t) => t.length), { timeout: 10_000 }).toEqual([100_000])
+  await expect.poll(() => sent().slice(before).map((t) => t?.length), { timeout: 10_000 }).toEqual([100_000])
   expect(sent()[before]).toBe(fits)
   await expect(page.getByTestId("composer-error")).toHaveCount(0)
   await settled(page)

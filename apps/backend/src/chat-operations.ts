@@ -1,4 +1,4 @@
-import { ActionError, PI_BUILTIN_COMMANDS, type Thread } from "@herdr-web/agents";
+import { ActionError, PI_BUILTIN_COMMANDS, PI_LIVE_MAX_SEND_BYTES, type SendBlock, type Thread } from "@herdr-web/agents";
 import type { CoreSession } from "@herdr-web/core-client";
 import type {
   ChatAnswerInput,
@@ -17,6 +17,7 @@ import type {
 } from "@herdr-web/protocol";
 import type { ChatHub } from "./chat.js";
 import { imagesOffMessage, type ImageStore } from "./images.js";
+import { base64Length, imagesOf, renumber } from "./inline-images.js";
 import { coreFailure, OperationFailure } from "./operations.js";
 
 /**
@@ -74,7 +75,8 @@ export class ChatOperations {
     if (command === null || !PI_BUILTIN_COMMANDS.includes(name)) {
       // A message, or a command that is not one of pi's own (a skill, a prompt template, an extension's): pi runs it as it runs anything sent.
       const text = this.withPaths(input.text, images);
-      await this.act(() => thread.send(text));
+      const blocks = images.length > 0 && thread.canSendImages() ? await this.inlineBlocks(input.terminal, input.text, images) : undefined;
+      await this.act(() => thread.send(text, blocks));
       return { via: "agent" };
     }
     // One of pi's own screens (`/model`, `/tree`, ...): typed into the terminal as a person would, after the input box is emptied so
@@ -104,6 +106,35 @@ export class ChatOperations {
     }
     // One pass, so a path is never read for markers again.
     return text.replace(/\[Image #([1-9]\d?)\]/g, (marker, n: string) => (paths.has(Number(n)) ? `[Image #${n}: ${paths.get(Number(n))}]` : marker));
+  }
+
+  /**
+   * The message as the agent can take it with its images in it: the renumbered text, then the images in that order as base64. Undefined
+   * when it should go by paths instead: a marker in the text has no image attached (the labels could lie), or the images alone would
+   * not fit in a line to the agent (then nothing is read for nothing, and one line says so). `withPaths` has checked the markers and
+   * the files already; a file that goes in between still refuses with the same sentence.
+   */
+  private async inlineBlocks(terminal: string, text: string, images: ChatImage[]): Promise<SendBlock[] | undefined> {
+    const numbered = renumber(text, images);
+    if (numbered === null) return undefined;
+    const expired = ({ n }: ChatImage) => new OperationFailure(409, `Image #${n} has expired. Remove it and attach it again.`);
+    let size = 0;
+    for (const image of numbered.order) {
+      const file = this.images.find(image.id);
+      if (file === null) throw expired(image);
+      size += base64Length(file.size);
+    }
+    if (size > PI_LIVE_MAX_SEND_BYTES) {
+      this.chat.log(`chat: terminal ${JSON.stringify(terminal)}: a message with ${imagesOf(numbered.order.length)} is over the ${PI_LIVE_MAX_SEND_BYTES.toLocaleString("en-US")} bytes pi-live takes in a line (the images alone come to ${size.toLocaleString("en-US")}); sent with file paths`);
+      return undefined;
+    }
+    const blocks: SendBlock[] = [{ type: "text", text: numbered.text }];
+    for (const image of numbered.order) {
+      const file = await this.images.read(image.id);
+      if (file === null) throw expired(image);
+      blocks.push({ type: "image", data: file.bytes.toString("base64"), mimeType: file.type });
+    }
+    return blocks;
   }
 
   async stop(input: ChatStopInput): Promise<ChatDone> {

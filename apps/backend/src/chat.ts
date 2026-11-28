@@ -111,7 +111,8 @@ export class ChatHub {
     });
   }
 
-  private log(line: string): void {
+  /** One line for the bridge's log. */
+  log(line: string): void {
     this.options.log?.(line);
   }
 

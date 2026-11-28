@@ -77,7 +77,7 @@ describe("the first picture", () => {
     expect(snapshot.capabilities).toEqual({
       send: true,
       stop: true,
-      models: { list: [{ id: "p/m1", name: "M1", reasoning: true }, { id: "p/m2", name: "M2", reasoning: false }], current: "p/m1" },
+      models: { list: [{ id: "p/m1", name: "M1", reasoning: true, images: null }, { id: "p/m2", name: "M2", reasoning: false, images: null }], current: "p/m1" },
       efforts: { list: ["low", "high"], current: "low" },
     })
     expect(snapshot.identity).toEqual({ agent: "pi", terminalId: "t1", sessionId: "s-1", sessionFile: file, title: "tests", cwd: "/tmp/work" })
@@ -420,5 +420,59 @@ describe("a connection that does not get going", () => {
 describe("pi's built-in commands", () => {
   it("are the ones protocol.md lists (the fake's transcription of it)", () => {
     expect([...PI_BUILTIN_COMMANDS]).toEqual(BUILT_INS)
+  })
+})
+
+describe("images in a send (pi-live 0.3)", () => {
+  const eyes = { provider: "p", id: "eyes", name: "Eyes", reasoning: false, input: ["text", "image"], efforts: ["off"] }
+  const blind = { ...eyes, id: "blind", name: "Blind", input: ["text"] }
+  const picture = (model: typeof eyes) => chatPicture({ state: { ...chatPicture().state, model: { provider: model.provider, id: model.id, name: model.name, reasoning: false, input: model.input } }, models: [eyes, blind] })
+  const png = { type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/png" as const }
+  const withImage = [{ type: "text" as const, text: "see [Image #1]" }, png]
+  const PATHS = "see [Image #1: /tmp/x.png]"
+  /** The `content` text that makes the whole line, with its newline, exactly `size` bytes. */
+  const contentFor = (size: number) => {
+    const line = (t: string) => JSON.stringify({ type: "action", op: "send", content: [{ type: "text", text: t }, png], reqId: "a1" }) + "\n"
+    return [{ type: "text" as const, text: "x".repeat(size - Buffer.byteLength(line(""))) }, png]
+  }
+
+  it("goes as content when pi-live says images and the model reads them", async () => {
+    const { fake, thread } = await opened({ features: ["chat", "control", "images"], chat: picture(eyes) })
+    await thread.send(PATHS, withImage)
+    expect(fake.actions().map(({ type: _t, reqId: _r, ...a }) => a)).toEqual([{ op: "send", content: withImage }])
+  })
+
+  it("goes as text with paths when the features do not say images (0.2), whatever the model lists", async () => {
+    const { fake, thread } = await opened({ features: ["chat", "control"], chat: picture(eyes) })
+    await thread.send(PATHS, withImage)
+    expect(fake.actions().map(({ type: _t, reqId: _r, ...a }) => a)).toEqual([{ op: "send", text: PATHS }])
+  })
+
+  it("goes as text with paths when the current model takes text only, and as content again after a switch to one that does not", async () => {
+    const { fake, thread } = await opened({ features: ["chat", "control", "images"], chat: picture(blind) })
+    await thread.send(PATHS, withImage)
+    thread.handle({ type: "state", ...picture(eyes).state })
+    await thread.send(PATHS, withImage)
+    expect(fake.actions().map((a) => ("content" in a ? "content" : "text"))).toEqual(["text", "content"])
+  })
+
+  it("a line of exactly 1 MiB with its newline goes as content; one byte more goes as paths, with one line in the log, and the connection is untouched", async () => {
+    const { fake, thread, connection, log } = await opened({ features: ["chat", "control", "images"], chat: picture(eyes) })
+    const fits = contentFor(1024 * 1024)
+    await thread.send(PATHS, fits)
+    expect(fake.tooLong).toBe(false)
+    expect(fake.actions()).toHaveLength(1)
+    expect(fake.actions()[0]).toMatchObject({ op: "send", content: fits })
+    expect(log.filter((l) => /sent with file paths/.test(l))).toEqual([])
+
+    // The second action is a2: an id as long as a1, so the same measure holds.
+    const over = contentFor(1024 * 1024 + 1)
+    await thread.send(PATHS, over)
+    expect(fake.tooLong).toBe(false)
+    expect(fake.actions().map((a) => ("content" in a ? "content" : "text"))).toEqual(["content", "text"])
+    expect(fake.actions()[1].text).toBe(PATHS)
+    expect(log.filter((l) => /sent with file paths/.test(l))).toEqual(["pi-live: a message with 1 image is over the 1,048,576 bytes pi-live takes in a line; sent with file paths"])
+    expect(thread.closed).toBe(false)
+    expect(await Promise.race([connection.closed, Promise.resolve("open")])).toBe("open")
   })
 })

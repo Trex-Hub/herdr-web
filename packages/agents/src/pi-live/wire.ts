@@ -1,7 +1,8 @@
-// What a pi-live 0.2 socket says to a chat client, and what the client says back. The contract is
+// What a pi-live 0.3 socket says to a chat client, and what the client says back. The contract is
 // pi-live's docs/protocol.md; this file reads only the parts herdr-web uses and ignores the rest
 // (unknown fields are dropped, unknown message types are not messages here). Node-free, like rows.ts.
 import { z } from "zod"
+import type { SendBlock } from "../thread.js"
 
 /** The one protocol version this client speaks. */
 export const PI_LIVE_PROTOCOL = 1
@@ -12,12 +13,19 @@ export const PI_LIVE_MAX_SEND_BYTES = 1024 * 1024
 
 const Level = z.enum(["info", "warning", "error"])
 
+/**
+ * What a model takes in, as pi-live 0.3 lists it: "text" and "image" only. Absent from an older pi-live, which does not say
+ * (so nothing is known about images); any other word is not read.
+ */
+const Input = z.array(z.string()).optional()
+
 /** A model pi can switch to. `efforts` are the levels it accepts. */
 export const PiLiveModelSchema = z.object({
   provider: z.string(),
   id: z.string(),
   name: z.string(),
   reasoning: z.boolean(),
+  input: Input,
   efforts: z.array(z.string()).default([]),
 })
 export type PiLiveModel = z.infer<typeof PiLiveModelSchema>
@@ -25,7 +33,7 @@ export type PiLiveModel = z.infer<typeof PiLiveModelSchema>
 const StateFields = {
   /** The session tree's current leaf. The file does not say (after `/tree` it does not move). */
   leafId: z.string().nullable(),
-  model: z.object({ provider: z.string(), id: z.string(), name: z.string(), reasoning: z.boolean() }).nullable(),
+  model: z.object({ provider: z.string(), id: z.string(), name: z.string(), reasoning: z.boolean(), input: Input }).nullable(),
   effort: z.string().nullable(),
   /** The levels the current model accepts. */
   efforts: z.array(z.string()),
@@ -137,9 +145,10 @@ export const PiLiveGoodbyeSchema = z.object({
   shutdown: z.string().optional(),
 })
 
-/** What the thread asks of pi: the fields of an `action`, before an id is put on it. */
+/** What the thread asks of pi: the fields of an `action`, before an id is put on it. A `send` has `text` or `content`, never both. */
 export type PiLiveOp =
   | { op: "send"; text: string; deliverAs?: "steer" | "followUp" }
+  | { op: "send"; content: SendBlock[]; deliverAs?: "steer" | "followUp" }
   | { op: "stop" }
   | { op: "set_model"; model: string }
   | { op: "set_effort"; effort: string }

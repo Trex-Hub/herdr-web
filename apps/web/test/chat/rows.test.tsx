@@ -53,7 +53,7 @@ for (const [name, dark] of themes) {
     })
 
     it("an id that has a display name in `models` shows the name; the raw id is in the title", () => {
-      const models = [{ id: "p/a", name: "Model A", reasoning: false }]
+      const models = [{ id: "p/a", name: "Model A", reasoning: false, images: null }]
       wrap(<RowView row={assistant("a1", "done", "p/a", "low")} end fullResult={async () => ""} models={models} />)
       const by = screen.getByTestId("reply-by")
       expect(by.textContent).toBe("Model A · Low")

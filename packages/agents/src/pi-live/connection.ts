@@ -4,7 +4,7 @@
 import net from "node:net"
 import type { Duplex } from "node:stream"
 import { PiThread, type PiThreadOptions } from "../pi/thread.js"
-import { ActionError } from "../thread.js"
+import { ActionError, LineTooLong } from "../thread.js"
 import {
   PI_LIVE_MAX_LINE_BYTES,
   PI_LIVE_MAX_SEND_BYTES,
@@ -106,7 +106,7 @@ export function openPiLive(socket: Duplex, options: PiLiveOptions): PiLiveConnec
 
   function write(message: object): void {
     const line = JSON.stringify(message) + "\n"
-    if (Buffer.byteLength(line) > PI_LIVE_MAX_SEND_BYTES) throw new ActionError(TOO_LONG)
+    if (Buffer.byteLength(line) > PI_LIVE_MAX_SEND_BYTES) throw new LineTooLong(TOO_LONG)
     if (!done) socket.write(line)
   }
 
@@ -160,7 +160,7 @@ export function openPiLive(socket: Duplex, options: PiLiveOptions): PiLiveConnec
           cwd: welcome.session.cwd ?? null,
         },
       },
-      { send: sendAction, sendAnswer, log, disabled, ...options.thread },
+      { send: sendAction, sendAnswer, log, disabled, inlineImages: features.includes("images"), ...options.thread },
     )
     // The first picture, in the order the thread wants it: state (which says whether it is working), then what is live.
     if (welcome.chat) {

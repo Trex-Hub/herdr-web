@@ -7,7 +7,7 @@ export const noCaps: Capabilities = { send: true, stop: true, models: null, effo
 export const fullCaps: Capabilities = {
   send: true,
   stop: true,
-  models: { list: [{ id: "p/a", name: "Model A", reasoning: true }, { id: "p/b", name: "Model B", reasoning: false }], current: "p/a" },
+  models: { list: [{ id: "p/a", name: "Model A", reasoning: true, images: true }, { id: "p/b", name: "Model B", reasoning: false, images: false }], current: "p/a" },
   efforts: { list: ["off", "low", "high"], current: "low" },
 }
 

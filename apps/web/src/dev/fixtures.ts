@@ -9,8 +9,8 @@ export const capabilities: Capabilities = {
   stop: true,
   models: {
     list: [
-      { id: "llama-swap/zorro-davidau-3.8-flash-next", name: "Zorro 3.8 flash", reasoning: true },
-      { id: "llama-swap/local", name: "Local", reasoning: false },
+      { id: "llama-swap/zorro-davidau-3.8-flash-next", name: "Zorro 3.8 flash", reasoning: true, images: true },
+      { id: "llama-swap/local", name: "Local", reasoning: false, images: false },
     ],
     current: "llama-swap/zorro-davidau-3.8-flash-next",
   },

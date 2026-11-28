@@ -266,6 +266,8 @@ export const ModelOptionSchema = z.object({
   id: z.string(),
   name: z.string(),
   reasoning: z.boolean(),
+  /** Whether the model reads images: false when it takes text only, null when this agent does not say (an older pi-live). */
+  images: z.boolean().nullable().default(null),
 })
 export type ModelOption = z.infer<typeof ModelOptionSchema>
 

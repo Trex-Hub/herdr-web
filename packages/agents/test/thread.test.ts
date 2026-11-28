@@ -371,7 +371,7 @@ describe("actions", () => {
   it("capabilities list the models as provider/id and the effort levels of the current model; an effort change is reported by the next state", () => {
     const { thread, changes } = withModels()
     const caps = thread.snapshot().capabilities
-    expect(caps.models).toEqual({ list: [{ id: "p/m1", name: "M1", reasoning: true }, { id: "p/m2", name: "M2", reasoning: false }], current: "llama-swap/local" })
+    expect(caps.models).toEqual({ list: [{ id: "p/m1", name: "M1", reasoning: true, images: null }, { id: "p/m2", name: "M2", reasoning: false, images: null }], current: "llama-swap/local" })
     expect(caps.efforts).toEqual({ list: ["low", "high"], current: "low" })
     changes.length = 0
     thread.handle(state({ model: { provider: "p", id: "m1", name: "M1", reasoning: true }, effort: "high", efforts: ["low", "high"] }))

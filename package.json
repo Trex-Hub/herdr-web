@@ -18,7 +18,7 @@
   "devDependencies": {
     "@aliou/pi-guardrails": "github:Trex-Hub/pi-guardrails#fc0fa55",
     "pi-ask-user": "github:Trex-Hub/pi-ask-user#2a1c80d",
-    "pi-live": "github:Trex-Hub/pi-live#62871ee",
+    "pi-live": "github:Trex-Hub/pi-live#ac0140acd6bcd667cfab70ed6534ac53c42cee92",
     "turbo": "^2.5.0",
     "typescript": "^5.9.0"
   }

@@ -138,6 +138,21 @@ export class ImageStore {
   }
 
   /**
+   * The bytes of the file `find` gives, with its type. Null when `find` gives none, and when the file goes between the two (the sweep
+   * can come then): in both the image has expired.
+   */
+  async read(id: string): Promise<{ bytes: Buffer; type: ImageType } | null> {
+    const file = this.find(id);
+    if (file === null) return null;
+    try {
+      return { bytes: await fs.promises.readFile(file.path), type: file.type };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
+    }
+  }
+
+  /**
    * When the file for an id is deleted: its mtime plus the lifetime, in ms since epoch. Still the answer for a file past its lifetime that
    * the sweep has not come to; null when there is no such file (or images are off). This is what a chat row tells the browser.
    */

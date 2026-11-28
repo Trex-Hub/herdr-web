@@ -15,8 +15,8 @@ import {
   type ThreadChange,
   type ThreadSnapshot,
 } from "../rows.js"
-import { ActionError, type AnswerResult, type Page, type Thread } from "../thread.js"
-import type { PiLiveChatMessage, PiLiveItem, PiLiveModel, PiLiveOp, PiLiveState, ThreadAction, ThreadAnswer } from "../pi-live/wire.js"
+import { ActionError, LineTooLong, type AnswerResult, type Page, type SendBlock, type Thread } from "../thread.js"
+import { PI_LIVE_MAX_SEND_BYTES, type PiLiveChatMessage, type PiLiveItem, type PiLiveModel, type PiLiveOp, type PiLiveState, type ThreadAction, type ThreadAnswer } from "../pi-live/wire.js"
 import { approvalOf, approvalRecord, closedBy } from "./approvals.js"
 import { askOf } from "./asks.js"
 import { showImages, type ThreadImages } from "./images.js"
@@ -44,6 +44,8 @@ export interface PiThreadOptions {
    * `[Image #n]`, with the file's id and its expiry on the row (`imageIds`); without it, texts are shown as they are.
    */
   images?: ThreadImages
+  /** This pi-live takes images in a `send` (`"images"` in `welcome.features`, since 0.3). Absent: paths only. */
+  inlineImages?: boolean
   /** How long an action, or an answer, waits for pi's reply. */
   actionTimeoutMs?: number
   /** After an `entries` message, how long to wait for pi's write to reach the file. */
@@ -402,7 +404,10 @@ export class PiThread implements Thread {
       stop: true,
       models:
         this.models.length > 0
-          ? { list: this.models.map((m) => ({ id: `${m.provider}/${m.id}`, name: m.name, reasoning: m.reasoning })), current: model ? `${model.provider}/${model.id}` : null }
+          ? {
+              list: this.models.map((m) => ({ id: `${m.provider}/${m.id}`, name: m.name, reasoning: m.reasoning, images: m.input === undefined ? null : m.input.includes("image") })),
+              current: model ? `${model.provider}/${model.id}` : null,
+            }
           : null,
       efforts: this.state && this.state.efforts.length > 0 ? { list: this.state.efforts, current: this.state.effort } : null,
     }
@@ -410,10 +415,21 @@ export class PiThread implements Thread {
 
   // ---- actions ------------------------------------------------------------------------------
 
-  send(text: string): Promise<void> {
+  send(text: string, blocks?: SendBlock[]): Promise<void> {
     if (this.disabled !== null) return Promise.reject(new ActionError(this.disabled))
     if (text.trim() === "") return Promise.reject(new ActionError("There is nothing to send."))
-    return this.request({ op: "send", text })
+    if (blocks === undefined || !this.canSendImages()) return this.request({ op: "send", text })
+    return this.request({ op: "send", content: blocks }).catch((error: unknown) => {
+      // Only a line that is too long has another way; any other refusal is the answer.
+      if (!(error instanceof LineTooLong)) throw error
+      const count = blocks.filter((b) => b.type === "image").length
+      this.options.log?.(`pi-live: a message with ${count} image${count === 1 ? "" : "s"} is over the ${PI_LIVE_MAX_SEND_BYTES.toLocaleString("en-US")} bytes pi-live takes in a line; sent with file paths`)
+      return this.request({ op: "send", text })
+    })
+  }
+
+  canSendImages(): boolean {
+    return this.options.inlineImages === true && this.disabled === null && (this.state?.model?.input?.includes("image") ?? false)
   }
 
   stop(): Promise<void> {
