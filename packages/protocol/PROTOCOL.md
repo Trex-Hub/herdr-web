@@ -30,6 +30,28 @@ renewed by every authenticated request and by a socket upgrade. Changing `HERDR_
 the bridge signs every device out. After 5 wrong passphrases in a row each further failure doubles the wait
 (1 s, 2 s, 4 s … up to 15 min); during the wait every attempt gets `429`, the right passphrase included.
 
+## Images (plain HTTP)
+
+An image is uploaded first and travels as an id. The bridge keeps the file in a folder of its own (`HERDR_WEB_IMAGE_DIR`, see [configuration](../../docs/configuration.md#uploaded-images)) for `HERDR_WEB_IMAGE_TTL_HOURS` (default 48), and nothing in the protocol is a path. Both requests need the cookie (`401` without). A `POST` with an `Origin` that is not allowed is `403`, like every other POST; only an allowed origin gets the CORS headers and an answer to the preflight.
+
+| Request | Result |
+|---|---|
+| `POST /api/images`, the raw file as the body, `Content-Type` one of `image/png`, `image/jpeg`, `image/webp`, `image/gif` | `200 {"id": "<id>"}` |
+| `GET /api/images/<id>` | `200`, the file with its `Content-Type`, `X-Content-Type-Options: nosniff` and `Cache-Control: private` |
+
+An id is 16 random bytes in base64url and the extension of the type: `^[A-Za-z0-9_-]{22}\.(png|jpg|webp|gif)$` (`IMAGE_ID` in `@herdr-web/protocol`). Nothing else is ever looked up in the folder.
+
+`POST` checks, in this order, and answers `{"error": "<a sentence to show as it is>"}` for each:
+
+- `503` "Images are off: <reason>." The folder failed a check at start (not a real folder, a symbolic link, another user's, open to group or other); every image request answers this until the bridge is restarted with a good folder.
+- `415` "HEIC images can't be sent. Export it as JPEG or PNG." for `image/heic`, `image/heif` and their `-sequence` types, before the body is read, and for a file whose first bytes are HEIC or HEIF under any type.
+- `415` "Only PNG, JPEG, WebP and GIF images can be sent." for any other type, for bytes that are none of the four, and for bytes that are a different one of the four than `Content-Type` says. The type is judged by the file's first bytes, never by its name.
+- `413` "This image is over 20 MB." for a body over 20 × 1024 × 1024 bytes. The limit is the route's own: the JSON routes keep theirs.
+
+`GET` answers `400` ("Bad request: id: not an image id.") for an id that does not match the pattern, so no other string ever reaches the file system, and `404` "This image has expired." for an id with no file: deleted by the sweep, or past its lifetime and not swept yet. The sweep deletes a file whose modification time is `HERDR_WEB_IMAGE_TTL_HOURS` old, at start and every 10 minutes. A file is found by its name only, never through a link.
+
+`PROTOCOL_VERSION` stays 2: these are new requests, not new messages.
+
 ## Main socket: `GET /api/ws` (WebSocket)
 
 - The upgrade is refused with `401` without a valid cookie, `403` when `Origin` is missing or not allowed, `404` on another path.

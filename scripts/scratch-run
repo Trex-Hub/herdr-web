@@ -55,4 +55,5 @@ exec env \
   "XDG_STATE_HOME=$root/state" \
   "XDG_CONFIG_HOME=$root/config" \
   "PI_LIVE_DIR=$root/live" \
+  "HERDR_WEB_IMAGE_DIR=$root/images" \
   "$@"

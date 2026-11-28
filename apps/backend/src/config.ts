@@ -17,6 +17,10 @@ export interface Config {
   buildId: string;
   /** herdr-app's `shared.json`, which the bridge only reads. */
   appSharedPath: string;
+  /** The folder uploaded images are kept in (absolute). */
+  imageDir: string;
+  /** How long an uploaded image is kept, in hours; fractions allowed. */
+  imageTtlHours: number;
 }
 
 export class ConfigError extends Error {
@@ -57,6 +61,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     else origins.push(normalized);
   }
 
+  const rawTtl = value(env, "HERDR_WEB_IMAGE_TTL_HOURS");
+  const imageTtlHours = rawTtl === undefined ? 48 : /^(\d+\.?\d*|\.\d+)$/.test(rawTtl) ? Number(rawTtl) : NaN;
+  if (!(imageTtlHours > 0) || !Number.isFinite(imageTtlHours)) {
+    problems.push(`invalid HERDR_WEB_IMAGE_TTL_HOURS ${JSON.stringify(rawTtl)}: expected a number of hours above 0, such as 48 or 0.5`);
+  }
+
   if (problems.length > 0) throw new ConfigError(problems);
   return {
     port,
@@ -64,7 +74,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     origins,
     buildId: value(env, "HERDR_WEB_BUILD_ID") ?? gitBuildId() ?? "dev",
     appSharedPath: value(env, "HW_HERDR_APP_SHARED") ?? path.join(os.homedir(), ".config", "herdr-app", "shared.json"),
+    imageDir: path.resolve(value(env, "HERDR_WEB_IMAGE_DIR")?.trim() || defaultImageDir()),
+    imageTtlHours,
   };
+}
+
+/** One folder per user in the shared temporary folder; the bridge checks that it is really that user's own. */
+function defaultImageDir(): string {
+  return path.join(os.tmpdir(), `herdr-web-images-${os.userInfo().uid}`);
 }
 
 function gitBuildId(): string | null {

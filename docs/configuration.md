@@ -13,6 +13,8 @@ Everything is set through environment variables. The backend also reads a `.env`
 | `HW_HERDR_APP_SHARED` | `~/.config/herdr-app/shared.json` | herdr-app's shared file. Agent groups, agent names and space colours for the sidebar come from it. The backend watches it and never writes it. |
 | `HC_SOCKET`, `HC_SESSION` | | Which core to connect to (see below). |
 | `PI_LIVE_DIR` | | pi-live's folder (see below). |
+| `HERDR_WEB_IMAGE_TTL_HOURS` | `48` | How long an uploaded image is kept, in hours, counted from when it was uploaded. A number above 0, written in plain digits; fractions are allowed (`0.5`). Anything else, `0` and `1e3` included, stops the backend with a message. |
+| `HERDR_WEB_IMAGE_DIR` | `<tmpdir>/herdr-web-images-<uid>` | The folder uploaded images are kept in (see below). Tests set it, so they keep away from your own. |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | pi's agent folder, used to find pi-live's folder. |
 
 ### Which core
@@ -35,6 +37,35 @@ pi-live writes one `<session id>.json` per running pi into a folder. The backend
 3. `<agent dir>/live`
 
 `<agent dir>` is `PI_CODING_AGENT_DIR`, or `~/.pi/agent` when that is unset. pi-live and the backend must agree on the folder.
+
+### Uploaded images
+
+The backend keeps the images it is sent (`POST /api/images`) in one folder, `<tmpdir>/herdr-web-images-<uid>`: under `/tmp` on Linux, under `/var/folders/…` on macOS. An agent reads an image from there by its path. The backend says which folder at start:
+
+```
+images: keeping uploads for 48 hours in /private/var/folders/15/…/T/herdr-web-images-501
+```
+
+- **The folder's checks.** It is made with mode 700 when it is missing. At start, and again before each upload, it has to be a real folder (not a symbolic link), owned by the backend's user, with no permission for group or other. `/tmp` is shared with other users on Linux, so this matters. A folder that fails turns images off: one log line saying why (`images: off, … is a symbolic link, not a folder`), and every image request answers 503 with "Images are off: …". The rest of the backend runs as usual.
+- **The files.** Each is named `<id>` (16 random bytes in base64url, then `.png`, `.jpg`, `.webp` or `.gif`) with mode 600. The folder is the only record; the backend keeps no list.
+- **Expiry.** A file whose modification time is older than `HERDR_WEB_IMAGE_TTL_HOURS` is deleted. The sweep runs at start and every 10 minutes, and a file past its lifetime is treated as gone before the sweep reaches it. Removing an image from the composer does not delete its upload; the sweep does.
+- **The path is the logged one.** The backend names a file by the folder as it logs it, with symbolic links resolved. On macOS `/tmp` and `/var` are links into `/private`, so the path in the log starts with `/private/…`.
+
+#### pi-guardrails
+
+The backend writes no pi configuration. If you use pi-guardrails, `read` of a file in the images folder is a path outside the workspace, so allow the folder in `~/.pi/agent/extensions/guardrails.json` (for every project), or in a project's `.pi/extensions/guardrails.json`:
+
+```json
+{
+  "features": { "pathAccess": true },
+  "pathAccess": { "allowedPaths": [{ "kind": "directory", "path": "<the folder the backend logs>" }] }
+}
+```
+
+- Path access is **off** unless `features.pathAccess` is on (`pathAccess: false` in pi-guardrails' `src/shared/config/defaults.ts`). While it is off, nothing asks and the snippet's `allowedPaths` does nothing. With it on, pi-guardrails asks before every `read` outside the workspace that is not listed.
+- Give the path exactly as the backend logs it. pi-guardrails matches the path as it is written in the call, with no links resolved, so on macOS `/var/folders/…` or `/tmp/…` in the config does not cover `/private/var/folders/…` or `/private/tmp/…`, and the prompt still appears.
+- A prompt that does fire is shown in the chat as the approval card.
+- A project's own config is read only when the project is trusted (`/trust`, or `pi -a` for one run).
 
 ## Web app
 

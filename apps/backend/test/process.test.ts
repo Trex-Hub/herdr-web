@@ -1,13 +1,14 @@
 // Tester's cases for DEV-21: the bridge as a real process (built dist), against a stand-in core.
 // HC_SOCKET always points into a temp dir, so no real or scratch core is ever touched.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
 import net from "node:net";
 import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { RawCore } from "../../../packages/core-client/test/raw-core.js";
-import { assertLiveDirUnderTmp, liveDirIn } from "./helpers.js";
+import { assertImageDirUnderTmp, assertLiveDirUnderTmp, liveDirIn } from "./helpers.js";
 
 const PASSPHRASE = "test passphrase";
 const bridgeDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -43,9 +44,11 @@ let core: RawCore | undefined;
 function run(env: Record<string, string>): Running {
   // The pi-live folder goes under /tmp too (checked): left to its default the bridge would watch ~/.pi/agent/live, where real pis accept control.
   const live = liveDirIn("hw-pr-");
+  // The image folder too, beside it: left to its default the bridge would keep images in `<tmpdir>/herdr-web-images-<uid>`, Devendra's own.
   // herdr-app's shared.json too: a file beside it, never the real one under ~/.config.
-  const childEnv = { PATH: process.env["PATH"] ?? "", HERDR_WEB_PASSPHRASE: PASSPHRASE, HC_SOCKET: path.join(core?.dir ?? "/nonexistent", "none.sock"), PI_LIVE_DIR: live, HW_HERDR_APP_SHARED: path.join(live, "herdr-app-shared.json"), ...env };
+  const childEnv = { PATH: process.env["PATH"] ?? "", HERDR_WEB_PASSPHRASE: PASSPHRASE, HC_SOCKET: path.join(core?.dir ?? "/nonexistent", "none.sock"), PI_LIVE_DIR: live, HW_HERDR_APP_SHARED: path.join(live, "herdr-app-shared.json"), HERDR_WEB_IMAGE_DIR: path.join(live, "images"), ...env };
   assertLiveDirUnderTmp(childEnv);
+  assertImageDirUnderTmp(childEnv);
   const child = spawn(process.execPath, [entry], {
     env: childEnv,
     stdio: ["ignore", "pipe", "pipe"],
@@ -162,6 +165,45 @@ describe("bridge process", () => {
     const b = run({ PORT: value });
     expect((await b.exited).code).toBe(1);
     expect(b.out()).toContain("invalid PORT");
+  });
+
+  it("makes its image folder with mode 700, says where and for how long, and takes an upload", async () => {
+    const port = await freePort();
+    const dir = path.join(liveDirIn("hw-pi-"), "images");
+    const b = run({ PORT: String(port), HERDR_WEB_IMAGE_DIR: dir, HERDR_WEB_IMAGE_TTL_HOURS: "0.5" });
+    await until(() => b.out().includes("bridge listening"));
+    expect(b.out()).toContain(`images: keeping uploads for 0.5 hours in ${fs.realpathSync(dir)}`);
+    expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+    await get(port, "/terminals"); // signs in
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const res = await fetch(`http://127.0.0.1:${port}/api/images`, { method: "POST", headers: { "Content-Type": "image/png", Cookie: cookies.get(port) ?? "" }, body: png });
+    expect(res.status).toBe(200);
+    const { id } = (await res.json()) as { id: string };
+    expect(fs.readFileSync(path.join(dir, id)).equals(png)).toBe(true);
+    expect(fs.statSync(path.join(dir, id)).mode & 0o777).toBe(0o600);
+  });
+
+  it("starts with images off, and says why, when the image folder is a symbolic link", async () => {
+    const port = await freePort();
+    const base = liveDirIn("hw-pi-");
+    const target = path.join(base, "elsewhere");
+    fs.mkdirSync(target, { mode: 0o700 });
+    const link = path.join(base, "images");
+    fs.symlinkSync(target, link);
+    const b = run({ PORT: String(port), HERDR_WEB_IMAGE_DIR: link });
+    await until(() => b.out().includes("bridge listening"));
+    expect(b.out()).toContain("images: off, ");
+    expect(b.out()).toContain("is a symbolic link");
+    await get(port, "/terminals");
+    const res = await fetch(`http://127.0.0.1:${port}/api/images`, { method: "POST", headers: { "Content-Type": "image/png", Cookie: cookies.get(port) ?? "" }, body: Buffer.from([0x89]) });
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as { error: string }).error).toMatch(/^Images are off: .* is a symbolic link, not a folder\.$/);
+  });
+
+  it.each(["0", "-1", "abc", "1e3", "Infinity"])("refuses HERDR_WEB_IMAGE_TTL_HOURS=%s and exits 1", async (value) => {
+    const b = run({ PORT: String(await freePort()), HERDR_WEB_IMAGE_TTL_HOURS: value });
+    expect((await b.exited).code).toBe(1);
+    expect(b.out()).toContain("invalid HERDR_WEB_IMAGE_TTL_HOURS");
   });
 
   it("exits 1 with a message when the port is taken", async () => {

@@ -30,6 +30,7 @@ const POISON = {
   XDG_STATE_HOME: "/real/state",
   XDG_CONFIG_HOME: "/real/config",
   PI_LIVE_DIR: "/real/pi/agent/live",
+  HERDR_WEB_IMAGE_DIR: "/real/images",
 }
 
 function scratchRun(root: string | undefined, args: string[], extra: NodeJS.ProcessEnv = {}) {
@@ -59,6 +60,13 @@ describe("scratch-run", () => {
     const seen = envOf(root)
     expect(seen.PI_LIVE_DIR).toBe(`${root}/live`)
     expect(fs.statSync(`${root}/live`).isDirectory()).toBe(true)
+  })
+
+  it("points the backend's image folder into the root, whatever the caller had set, and leaves making it to the backend", () => {
+    const root = path.join(tmp(), "deeper", "root")
+    const seen = envOf(root)
+    expect(seen.HERDR_WEB_IMAGE_DIR).toBe(`${root}/images`)
+    expect(fs.existsSync(`${root}/images`)).toBe(false)
   })
 
   it("creates the state and config folders under the root", () => {
@@ -125,8 +133,9 @@ describe("scratch-env.mjs agrees with scratch-run", () => {
     const root = tmp()
     const fromScript = envOf(root)
     const fromNode = scratchEnv(root, { ...POISON, PATH: process.env.PATH, HOME: process.env.HOME })
-    for (const k of ["HC_SESSION", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "PI_LIVE_DIR"]) expect(fromNode[k]).toBe(fromScript[k])
+    for (const k of ["HC_SESSION", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "PI_LIVE_DIR", "HERDR_WEB_IMAGE_DIR"]) expect(fromNode[k]).toBe(fromScript[k])
     expect(fromNode.PI_LIVE_DIR).toBe(`${root}/live`)
+    expect(fromNode.HERDR_WEB_IMAGE_DIR).toBe(`${root}/images`)
     for (const k of ["HC_SOCKET", "HC_SCOPE", "HC_TERMINAL_SOCKET", "HC_TERMINAL_ID", "XDG_RUNTIME_DIR"]) expect(fromNode[k]).toBeUndefined()
     expect(fromNode.PATH).toBe(process.env.PATH)
   })

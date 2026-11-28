@@ -4,6 +4,7 @@ import WebSocket from "ws";
 import fs from "node:fs";
 import path from "node:path";
 import { ChatHub, type ChatHubOptions } from "../src/chat.js";
+import { HOUR_MS, ImageStore } from "../src/images.js";
 import { createBridge, type Bridge, type BridgeOptions } from "../src/server.js";
 import { FakeCore } from "../../../packages/core-client/test/fake-core.js";
 
@@ -19,6 +20,8 @@ export interface Harness {
   /** The pi-live folder the hub watches, when the harness was started with `live`. */
   liveDir: string | null;
   chat: ChatHub;
+  /** Where the bridge keeps uploaded images: a folder of its own under /tmp, unless the test passed a store. */
+  images: ImageStore;
   /** Lines the chat hub logged. */
   logs: string[];
   /** POST /api/login; returns the response and the cookie pair (`name=value`), if one was set. */
@@ -44,6 +47,26 @@ export function assertLiveDirUnderTmp(env: Record<string, string | undefined>): 
   }
 }
 
+/** A folder for a bridge to keep uploaded images in, under /tmp (mkdtemp makes it mode 0700, which is what the bridge insists on). Left to its default a bridge would use `<tmpdir>/herdr-web-images-<uid>`, the real one. */
+export function imageDirIn(prefix = "hw-im-"): string {
+  return fs.mkdtempSync(`/tmp/${prefix}`);
+}
+
+/** Throws unless the image folder a bridge would use is under /tmp: call it with the environment a child bridge gets. */
+export function assertImageDirUnderTmp(env: Record<string, string | undefined>): void {
+  const p = env["HERDR_WEB_IMAGE_DIR"];
+  if (!p || !(p.startsWith("/tmp/") || p.startsWith("/private/tmp/"))) {
+    throw new Error(`a test would start a bridge on the default image folder (HERDR_WEB_IMAGE_DIR=${String(p)}): that is Devendra's own. Pass imageDirIn().`);
+  }
+}
+
+/** Remove what a test left in an image folder it made: the files named like ids, then the folder (rmdir fails on a non-empty one). */
+export function removeImageDir(dir: string): void {
+  if (!fs.existsSync(dir)) return; // a test that stops its harness twice
+  for (const name of fs.readdirSync(dir)) if (/^[A-Za-z0-9_-]{22}\.(png|jpg|webp|gif)$/.test(name)) fs.unlinkSync(path.join(dir, name));
+  fs.rmdirSync(dir);
+}
+
 export async function until(cond: () => boolean, ms = 3000): Promise<void> {
   const end = Date.now() + ms;
   while (!cond()) {
@@ -62,7 +85,9 @@ export async function startHarness(opts: Partial<BridgeOptions> & { connectCore?
   // the pids in the session files of a test are made up: only the tests of the pid rule look at who is really there
   const chat = new ChatHub({ session, liveDir, alive: () => true, rescanMs: 100, log: (l) => logs.push(l), ...(typeof live === "object" ? live : {}) });
   await chat.start();
-  const bridge = createBridge({ session, passphrase: PASSPHRASE, origins: [ORIGIN], buildId: "test-build", chat, ...rest });
+  const ownImageDir = rest.images ? null : imageDirIn();
+  const images = rest.images ?? ImageStore.open({ dir: ownImageDir!, ttlMs: 48 * HOUR_MS });
+  const bridge = createBridge({ session, passphrase: PASSPHRASE, origins: [ORIGIN], buildId: "test-build", chat, ...rest, images });
   const port = await bridge.listen(0);
   const base = `http://127.0.0.1:${port}`;
   if (connectCore) {
@@ -85,6 +110,7 @@ export async function startHarness(opts: Partial<BridgeOptions> & { connectCore?
     base,
     liveDir,
     chat,
+    images,
     logs,
     login,
     cookie: async () => (await login()).cookie!,
@@ -92,6 +118,8 @@ export async function startHarness(opts: Partial<BridgeOptions> & { connectCore?
       await bridge.close();
       await session.stop();
       await core.dispose();
+      images.stop();
+      if (ownImageDir) removeImageDir(ownImageDir);
       if (liveDir) {
         // only what this harness made: the session files left, then the folder (rmdir fails on a non-empty one)
         for (const name of fs.readdirSync(liveDir)) {

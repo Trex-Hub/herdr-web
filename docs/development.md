@@ -66,6 +66,8 @@ pnpm test:agents   # a real pi on a scratch core (needs hc, pi and a local model
 
 Screenshots from the browser tests go to `/tmp/hw-shots/`.
 
+Every backend a test starts is given its folders explicitly, under `/tmp`: `PI_LIVE_DIR` for pi-live's and `HERDR_WEB_IMAGE_DIR` for the uploaded images. Left to its default, a backend would use `~/.pi/agent/live` and `<tmpdir>/herdr-web-images-<uid>`, which are Devendra's own. The scratch scripts set both (below). In `apps/backend/test/`, `startHarness` makes an image folder of its own (`imageDirIn()`), and a test that starts `dist/index.js` passes one; `no-forbidden-calls.test.ts` fails a test file that does not.
+
 ## Scratch core
 
 Anything that starts, labels, types into or kills a terminal, or stops a core, runs against a scratch core, never your real one. Inside a herdr terminal a bare `hc` means the real core, so two scripts make the scratch one the only choice:
@@ -82,9 +84,9 @@ scripts/scratch-stop --delete                    # the same, then remove the scr
 `scratch-run <command…>` runs the command with these environment changes:
 
 - **Removed:** `HC_SOCKET`, `HC_SCOPE`, `HC_TERMINAL_SOCKET`, `HC_TERMINAL_ID` and `XDG_RUNTIME_DIR`.
-- **Set:** `HC_SESSION=herdr-web-test`, `XDG_STATE_HOME=<root>/state`, `XDG_CONFIG_HOME=<root>/config` and `PI_LIVE_DIR=<root>/live`.
+- **Set:** `HC_SESSION=herdr-web-test`, `XDG_STATE_HOME=<root>/state`, `XDG_CONFIG_HOME=<root>/config`, `PI_LIVE_DIR=<root>/live` and `HERDR_WEB_IMAGE_DIR=<root>/images`. The backend makes the last one itself, with mode 700, and refuses a folder that is anything else.
 
-So a pi or backend started this way never sees `~/.pi/agent/live`.
+So a pi or backend started this way never sees `~/.pi/agent/live`, and a backend never keeps images in your own image folder.
 
 The root is `$HW_SCRATCH`, default `/tmp/hw-scratch`. Give each agent its own. The root must be under `/tmp`, and anything else is refused. Put the script in front of every command instead of exporting an environment, and chain with `&&`.
 
