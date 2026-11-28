@@ -149,28 +149,6 @@ export function readDraft(storage: Store | null, owner: Owner, env: Env, now: nu
   return { ...found, stored: text }
 }
 
-/**
- * Write a draft, or take its copy out when it has nothing in it. When storage will not take it (full, or blocked) the copy
- * from before is taken out too: a reload must not bring back text that has since been changed or deleted. What is stored
- * afterwards: the text written, or null when there is nothing.
- */
-export function writeDraft(storage: Store | null, owner: Owner, draft: Draft, now: number): string | null {
-  if (!storage) return null
-  const stored = encode(owner, draft, now)
-  try {
-    if (stored === null) {
-      storage.removeItem(keyOf(owner.address))
-      return null
-    }
-    const text = JSON.stringify(stored)
-    storage.setItem(keyOf(owner.address), text)
-    return text
-  } catch {
-    removeDraft(storage, owner.address)
-    return null
-  }
-}
-
 /** The keys of every stored draft. */
 function draftKeys(storage: Store): string[] {
   const keys: string[] = []
@@ -225,8 +203,9 @@ export function wipeDrafts(storage: Store | null): void {
  * when the page goes (`pagehide`). A key can be held, while its send waits for the answer: nothing is written for it, and its
  * copy is taken out, since the message has most likely gone and a draft that comes back invites a second send.
  *
- * Another tab of the browser may have a draft for the same terminal, in the same place. What this tab takes out, when its
- * send starts or ends, is only the copy it wrote or read itself; one another tab has saved since stays (the last to save wins).
+ * Another tab of the browser may have a draft for the same terminal, in the same place. One rule: this tab only ever takes out
+ * a copy it wrote or read itself (when its send starts or ends, when its box is left empty, when storage will not take a write),
+ * and a copy another tab has saved since stays. Writing text replaces whatever is stored: the last to save wins.
  */
 export class Saver {
   private waiting = new Map<string, { owner: Owner; draft: Draft; timer: ReturnType<typeof setTimeout>; late: boolean }>()
@@ -315,7 +294,18 @@ export class Saver {
     const waiting = this.waiting.get(key)
     if (!waiting) return
     this.cancel(key)
-    this.mine.set(waiting.owner.address, writeDraft(this.storage(), waiting.owner, waiting.draft, this.now()))
+    const { owner, draft } = waiting
+    const storage = this.storage()
+    if (!storage) return
+    const stored = encode(owner, draft, this.now())
+    if (stored === null) return this.takeOut(owner) // a box left empty: the copy this tab left goes
+    const text = JSON.stringify(stored)
+    try {
+      storage.setItem(keyOf(owner.address), text) // text replaces whatever is stored: the last to save wins
+      this.mine.set(owner.address, text)
+    } catch {
+      this.takeOut(owner) // full or blocked: a reload must not bring back the text this tab had stored before it changed
+    }
   }
 
   private listen(): void {

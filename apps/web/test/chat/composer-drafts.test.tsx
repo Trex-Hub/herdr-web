@@ -715,6 +715,43 @@ describe("while a send waits for its answer", () => {
       theirs()
       await act(async () => h.sends[0]!.ok())
       expect(stored()!.text).toBe("the other tab's words")
+      // The draft this tab keeps, now blank, is written in its turn, 300 ms later or as the page goes: it takes nothing out.
+      advance(SAVE_AFTER_MS)
+      window.dispatchEvent(new Event("pagehide"))
+      expect(stored()!.text).toBe("the other tab's words")
+    })
+
+    it("saved a draft while this tab's send waited: the page that goes right after the success leaves it too", async () => {
+      const h = held()
+      const { input } = setup({}, { send: h.send })
+      type(input(), "going out")
+      advance(SAVE_AFTER_MS)
+      fireEvent.keyDown(input(), { key: "Enter" })
+      theirs()
+      await act(async () => h.sends[0]!.ok())
+      window.dispatchEvent(new Event("pagehide")) // the blank draft is still waiting for its 300 ms
+      expect(stored()!.text).toBe("the other tab's words")
+    })
+
+    it("saved a draft after this tab's: emptying this tab's box leaves it", () => {
+      const { input } = setup()
+      type(input(), "this tab's words")
+      advance(SAVE_AFTER_MS)
+      expect(stored()!.text).toBe("this tab's words")
+      theirs()
+      type(input(), "")
+      advance(SAVE_AFTER_MS)
+      window.dispatchEvent(new Event("pagehide"))
+      expect(stored()!.text).toBe("the other tab's words")
+    })
+
+    it("emptying this tab's box takes out the copy this tab saved", () => {
+      const { input } = setup()
+      type(input(), "this tab's words")
+      advance(SAVE_AFTER_MS)
+      type(input(), "")
+      advance(SAVE_AFTER_MS)
+      expect(stored()).toBeNull()
     })
 
     it("saved a draft before this tab's send: starting the send leaves it, and so does its success", async () => {
