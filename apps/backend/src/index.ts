@@ -20,18 +20,19 @@ const session = new CoreSession({
 });
 session.start();
 
+// Uploaded images: a folder checked now, swept of what is past its lifetime now and every ten minutes.
+const images = ImageStore.open({ dir: config.imageDir, ttlMs: config.imageTtlHours * HOUR_MS, log: (line) => console.log(line) });
+images.start();
+
 const liveDir = piLiveDir();
-const chat = new ChatHub({ session, liveDir, log: (line) => console.log(line) });
+// With images on, a chat shows the paths written into a message as the images they are.
+const chat = new ChatHub({ session, liveDir, log: (line) => console.log(line), ...(images.offReason === null && { images }) });
 await chat.start();
 console.log(`chat: watching ${liveDir} for pi-live sessions`);
 
 // herdr-app's groups and names: read, never written.
 const appShared = new AppSharedFile({ path: config.appSharedPath });
 appShared.start();
-
-// Uploaded images: a folder checked now, swept of what is past its lifetime now and every ten minutes.
-const images = ImageStore.open({ dir: config.imageDir, ttlMs: config.imageTtlHours * HOUR_MS, log: (line) => console.log(line) });
-images.start();
 
 const bridge = createBridge({ session, passphrase: config.passphrase, origins: config.origins, buildId: config.buildId, chat, appShared, images });
 // The signal handlers come before the line that says the bridge is up: whoever waits for that line may signal at once.

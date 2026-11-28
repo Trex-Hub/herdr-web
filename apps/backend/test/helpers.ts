@@ -33,7 +33,7 @@ export interface Harness {
 
 /**
  * A folder for a bridge to watch for pi-live's session files, under /tmp. Every bridge a test starts, in this process or as a child,
- * gets one: left to its default the bridge would watch ~/.pi/agent/live, where Devendra's own pis accept control.
+ * gets one: left to its default the bridge would watch ~/.pi/agent/live, where your own pis accept control.
  */
 export function liveDirIn(prefix = "hw-bk-"): string {
   return fs.mkdtempSync(`/tmp/${prefix}`);
@@ -56,7 +56,7 @@ export function imageDirIn(prefix = "hw-im-"): string {
 export function assertImageDirUnderTmp(env: Record<string, string | undefined>): void {
   const p = env["HERDR_WEB_IMAGE_DIR"];
   if (!p || !(p.startsWith("/tmp/") || p.startsWith("/private/tmp/"))) {
-    throw new Error(`a test would start a bridge on the default image folder (HERDR_WEB_IMAGE_DIR=${String(p)}): that is Devendra's own. Pass imageDirIn().`);
+    throw new Error(`a test would start a bridge on the default image folder (HERDR_WEB_IMAGE_DIR=${String(p)}): that is your own. Pass imageDirIn().`);
   }
 }
 
@@ -83,10 +83,10 @@ export async function startHarness(opts: Partial<BridgeOptions> & { connectCore?
   const logs: string[] = [];
   const liveDir = live ? liveDirIn() : null;
   // the pids in the session files of a test are made up: only the tests of the pid rule look at who is really there
-  const chat = new ChatHub({ session, liveDir, alive: () => true, rescanMs: 100, log: (l) => logs.push(l), ...(typeof live === "object" ? live : {}) });
-  await chat.start();
   const ownImageDir = rest.images ? null : imageDirIn();
   const images = rest.images ?? ImageStore.open({ dir: ownImageDir!, ttlMs: 48 * HOUR_MS });
+  const chat = new ChatHub({ session, liveDir, alive: () => true, rescanMs: 100, log: (l) => logs.push(l), images, ...(typeof live === "object" ? live : {}) });
+  await chat.start();
   const bridge = createBridge({ session, passphrase: PASSPHRASE, origins: [ORIGIN], buildId: "test-build", chat, ...rest, images });
   const port = await bridge.listen(0);
   const base = `http://127.0.0.1:${port}`;

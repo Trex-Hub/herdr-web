@@ -4,6 +4,7 @@ import type {
   ChatAnswerInput,
   ChatAnswerResult,
   ChatDone,
+  ChatImage,
   ChatEffortInput,
   ChatModelInput,
   ChatOlderInput,
@@ -15,6 +16,7 @@ import type {
   ChatToolResult,
 } from "@herdr-web/protocol";
 import type { ChatHub } from "./chat.js";
+import { imagesOffMessage, type ImageStore } from "./images.js";
 import { coreFailure, OperationFailure } from "./operations.js";
 
 /**
@@ -27,6 +29,7 @@ export class ChatOperations {
   constructor(
     private readonly session: CoreSession,
     private readonly chat: ChatHub,
+    private readonly images: ImageStore,
   ) {}
 
   /** The thread of a terminal, or the refusal. */
@@ -55,6 +58,11 @@ export class ChatOperations {
     const command = input.text.startsWith("/") ? /^\/(\S*)\s*([\s\S]*)$/.exec(input.text) : null;
     const name = command?.[1] ?? "";
     const rest = (command?.[2] ?? "").trim();
+    const images = input.images ?? [];
+    // pi's own commands are run by pi (or typed into its terminal) and take no image: the marker would reach nothing that reads it.
+    if (images.length > 0 && command !== null && (name === "compact" || PI_BUILTIN_COMMANDS.includes(name))) {
+      throw new OperationFailure(400, `Images can't go with /${name}.`);
+    }
     if (name === "compact") {
       await this.act(() => thread.compact(rest === "" ? undefined : rest));
       return { via: "agent" };
@@ -65,7 +73,8 @@ export class ChatOperations {
     }
     if (command === null || !PI_BUILTIN_COMMANDS.includes(name)) {
       // A message, or a command that is not one of pi's own (a skill, a prompt template, an extension's): pi runs it as it runs anything sent.
-      await this.act(() => thread.send(input.text));
+      const text = this.withPaths(input.text, images);
+      await this.act(() => thread.send(text));
       return { via: "agent" };
     }
     // One of pi's own screens (`/model`, `/tree`, ...): typed into the terminal as a person would, after the input box is emptied so
@@ -77,6 +86,24 @@ export class ChatOperations {
       throw coreFailure(error);
     }
     return { via: "terminal" };
+  }
+
+  /**
+   * The text the agent gets: each `[Image #n]` of an attached image written as `[Image #n: <path of its file>]`, so the agent can read
+   * the file. Every image's marker must be in the text and its file must still be there; the first one that is not is the refusal.
+   */
+  private withPaths(text: string, images: ChatImage[]): string {
+    if (images.length === 0) return text;
+    if (this.images.offReason !== null) throw new OperationFailure(503, imagesOffMessage(this.images.offReason));
+    const paths = new Map<number, string>();
+    for (const { n, id } of images) {
+      if (!text.includes(`[Image #${n}]`)) throw new OperationFailure(400, `Image #${n} is not in the message.`);
+      const file = this.images.find(id);
+      if (file === null) throw new OperationFailure(409, `Image #${n} has expired. Remove it and attach it again.`);
+      paths.set(n, file.path);
+    }
+    // One pass, so a path is never read for markers again.
+    return text.replace(/\[Image #([1-9]\d?)\]/g, (marker, n: string) => (paths.has(Number(n)) ? `[Image #${n}: ${paths.get(Number(n))}]` : marker));
   }
 
   async stop(input: ChatStopInput): Promise<ChatDone> {

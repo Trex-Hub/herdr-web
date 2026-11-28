@@ -19,6 +19,7 @@ import { ActionError, type AnswerResult, type Page, type Thread } from "../threa
 import type { PiLiveChatMessage, PiLiveItem, PiLiveModel, PiLiveOp, PiLiveState, ThreadAction, ThreadAnswer } from "../pi-live/wire.js"
 import { approvalOf, approvalRecord, closedBy } from "./approvals.js"
 import { askOf } from "./asks.js"
+import { showImages, type ThreadImages } from "./images.js"
 import { buildRows } from "./rows.js"
 import { SessionLog } from "./session-log.js"
 
@@ -38,6 +39,11 @@ export interface PiThreadOptions {
   disabled?: string | null
   /** Put one answer to an open prompt on the wire. Same throwing as `send`. Absent: no connection to answer on. */
   sendAnswer?(message: ThreadAnswer): void
+  /**
+   * Where the bridge keeps uploaded images. With it, the `[Image #n: <path>]` the bridge wrote into a message is shown as
+   * `[Image #n]`, with the file's id and its expiry on the row (`imageIds`); without it, texts are shown as they are.
+   */
+  images?: ThreadImages
   /** How long an action, or an answer, waits for pi's reply. */
   actionTimeoutMs?: number
   /** After an `entries` message, how long to wait for pi's write to reach the file. */
@@ -343,7 +349,7 @@ export class PiThread implements Thread {
   private rebuildRows(): void {
     this.log.refresh()
     const { path } = this.log.branch(this.leafId)
-    const built = buildRows(path, this.log.broken, this.state?.working ?? false, this.log.unreadable)
+    const built = buildRows(path, this.log.broken, this.state?.working ?? false, this.log.unreadable, this.options.images)
     this.rows = built.rows
     this.rowJson = built.rows.map(json)
     this.resultEntries = built.resultEntry
@@ -375,7 +381,10 @@ export class PiThread implements Thread {
       working: this.state?.working ?? false,
       reply: this.reply,
       tools: [...this.tools].map(([callId, { name, argument }]) => ({ callId, name, ...(argument !== undefined ? { argument } : {}) })),
-      pending: this.state?.pending ?? [],
+      pending: (this.state?.pending ?? []).map((m) => {
+        const shown = showImages(m.text, this.options.images)
+        return shown.imageIds.length > 0 ? { ...m, text: shown.text, imageIds: shown.imageIds } : m
+      }),
       usage: this.state?.usage ?? null,
       notice: this.notice,
       asks: [...this.asks.values()].sort((a, b) => a.openedAt - b.openedAt),

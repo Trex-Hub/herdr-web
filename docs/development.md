@@ -66,7 +66,7 @@ pnpm test:agents   # a real pi on a scratch core (needs hc, pi and a local model
 
 Screenshots from the browser tests go to `/tmp/hw-shots/`.
 
-Every backend a test starts is given its folders explicitly, under `/tmp`: `PI_LIVE_DIR` for pi-live's and `HERDR_WEB_IMAGE_DIR` for the uploaded images. Left to its default, a backend would use `~/.pi/agent/live` and `<tmpdir>/herdr-web-images-<uid>`, which are Devendra's own. The scratch scripts set both (below). In `apps/backend/test/`, `startHarness` makes an image folder of its own (`imageDirIn()`), and a test that starts `dist/index.js` passes one; `no-forbidden-calls.test.ts` fails a test file that does not.
+Every backend a test starts is given its folders explicitly, under `/tmp`: `PI_LIVE_DIR` for pi-live's and `HERDR_WEB_IMAGE_DIR` for the uploaded images. Left to its default, a backend would use `~/.pi/agent/live` and `<tmpdir>/herdr-web-images-<uid>`, which are your own. The scratch scripts set both (below). In `apps/backend/test/`, `startHarness` makes an image folder of its own (`imageDirIn()`), and a test that starts `dist/index.js` passes one; `no-forbidden-calls.test.ts` fails a test file that does not.
 
 ## Scratch core
 

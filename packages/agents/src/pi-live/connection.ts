@@ -37,7 +37,7 @@ export interface PiLiveOptions {
   welcomeTimeoutMs?: number
   /** The longest line read from pi. Default PI_LIVE_MAX_LINE_BYTES; a longer one closes the connection. */
   maxLineBytes?: number
-  thread?: Partial<Pick<PiThreadOptions, "actionTimeoutMs" | "entryWaitMs">>
+  thread?: Partial<Pick<PiThreadOptions, "actionTimeoutMs" | "entryWaitMs" | "images">>
 }
 
 export interface PiLiveReady {

@@ -8,7 +8,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { RawCore } from "../../../packages/core-client/test/raw-core.js";
-import { assertImageDirUnderTmp, assertLiveDirUnderTmp, liveDirIn } from "./helpers.js";
+import { chatPicture } from "../../../packages/agents/test/fake-pi-live.js";
+import { sessionHeader, tmpDir, userEntry } from "../../../packages/agents/test/helpers.js";
+import { LivePi } from "./fake-pi.js";
+import { assertImageDirUnderTmp, assertLiveDirUnderTmp, liveDirIn, openSocket } from "./helpers.js";
 
 const PASSPHRASE = "test passphrase";
 const bridgeDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -44,7 +47,7 @@ let core: RawCore | undefined;
 function run(env: Record<string, string>): Running {
   // The pi-live folder goes under /tmp too (checked): left to its default the bridge would watch ~/.pi/agent/live, where real pis accept control.
   const live = liveDirIn("hw-pr-");
-  // The image folder too, beside it: left to its default the bridge would keep images in `<tmpdir>/herdr-web-images-<uid>`, Devendra's own.
+  // The image folder too, beside it: left to its default the bridge would keep images in `<tmpdir>/herdr-web-images-<uid>`, your own.
   // herdr-app's shared.json too: a file beside it, never the real one under ~/.config.
   const childEnv = { PATH: process.env["PATH"] ?? "", HERDR_WEB_PASSPHRASE: PASSPHRASE, HC_SOCKET: path.join(core?.dir ?? "/nonexistent", "none.sock"), PI_LIVE_DIR: live, HW_HERDR_APP_SHARED: path.join(live, "herdr-app-shared.json"), HERDR_WEB_IMAGE_DIR: path.join(live, "images"), ...env };
   assertLiveDirUnderTmp(childEnv);
@@ -199,6 +202,64 @@ describe("bridge process", () => {
     expect(res.status).toBe(503);
     expect(((await res.json()) as { error: string }).error).toMatch(/^Images are off: .* is a symbolic link, not a folder\.$/);
   });
+
+  /** The chat row of the first message of a session file, as a browser subscribed to terminal t1 of the running bridge hears it. */
+  async function firstRow(port: number, live: string, text: string): Promise<Record<string, any>> {
+    const file = path.join(tmpDir(), "session.jsonl");
+    fs.writeFileSync(file, [sessionHeader, userEntry(null, text, "u1")].map((l) => JSON.stringify(l) + "\n").join(""));
+    // a pid that is there: the bridge asks whether the process is alive
+    const pi = await LivePi.start(live, { terminal: "t1", file, pid: process.pid, config: { chat: chatPicture() } });
+    const client = await openSocket({ port }, { Origin: "http://localhost:3000", Cookie: cookies.get(port) ?? "" });
+    try {
+      await until(() => client.messages.some((m) => m.type === "snapshot"));
+      await until(() => pi.hellos > 0, 15_000); // the bridge finds the pi on its next look at the folder
+      client.send(JSON.stringify({ type: "chat.subscribe", terminal: "t1" }));
+      await until(() => client.messages.some((m) => m.type === "chat.snapshot"));
+      const snapshot = client.messages.find((m) => m.type === "chat.snapshot") as { snapshot: { rows: Record<string, any>[] } };
+      return snapshot.snapshot.rows[0]!;
+    } finally {
+      client.close();
+      await pi.stop();
+    }
+  }
+  const t1 = { address: "t1", argv: ["pi"], cols: 80, rows: 24, created_ms: 1, cwd: "/", state: "live", screen: "exact", labels: {} };
+
+  it("shows a message's image path in a chat row as the image it is, when its folder is on", async () => {
+    core = new RawCore();
+    core.terminals = [t1 as never];
+    await core.listen();
+    const port = await freePort();
+    const live = liveDirIn("hw-pi-");
+    const dir = path.join(liveDirIn("hw-pi-"), "images");
+    const b = run({ PORT: String(port), HC_SOCKET: core.path, PI_LIVE_DIR: live, HERDR_WEB_IMAGE_DIR: dir });
+    await until(() => b.out().includes("bridge listening"));
+    await get(port, "/terminals"); // signs in
+    const upload = await fetch(`http://127.0.0.1:${port}/api/images`, { method: "POST", headers: { "Content-Type": "image/png", Cookie: cookies.get(port) ?? "" }, body: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]) });
+    const { id } = (await upload.json()) as { id: string };
+    const row = await firstRow(port, live, `see [Image #1: ${path.join(fs.realpathSync(dir), id)}]`);
+    expect(row).toMatchObject({ kind: "user", text: "see [Image #1]", imageIds: [{ n: 1, id }] });
+    expect(row.imageIds[0].expiresAt).toBeGreaterThan(Date.now());
+  }, 30_000);
+
+  it("shows the path as it was written when images are off", async () => {
+    core = new RawCore();
+    core.terminals = [t1 as never];
+    await core.listen();
+    const port = await freePort();
+    const live = liveDirIn("hw-pi-");
+    const base = liveDirIn("hw-pi-");
+    const target = path.join(base, "elsewhere");
+    fs.mkdirSync(target, { mode: 0o700 });
+    const link = path.join(base, "images");
+    fs.symlinkSync(target, link);
+    const b = run({ PORT: String(port), HC_SOCKET: core.path, PI_LIVE_DIR: live, HERDR_WEB_IMAGE_DIR: link });
+    await until(() => b.out().includes("bridge listening"));
+    await get(port, "/terminals");
+    const text = `see [Image #1: ${target}/${"A".repeat(22)}.png]`;
+    const row = await firstRow(port, live, text);
+    expect(row).toMatchObject({ kind: "user", text });
+    expect("imageIds" in row).toBe(false);
+  }, 30_000);
 
   it.each(["0", "-1", "abc", "1e3", "Infinity"])("refuses HERDR_WEB_IMAGE_TTL_HOURS=%s and exits 1", async (value) => {
     const b = run({ PORT: String(await freePort()), HERDR_WEB_IMAGE_TTL_HOURS: value });

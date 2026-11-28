@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { CHAT_OPERATION_NAMES, ChatChangeMessageSchema, ChatSnapshotMessageSchema, ChatSubscribeSchema, ChatUnavailableMessageSchema, ChatUnsubscribeSchema, MAX_CHAT_SUBSCRIPTIONS, MAX_MESSAGE_CHARS, MAX_PAGE, ClientMessageSchema, ServerMessageSchema } from "../src/index.js";
+import { CHAT_OPERATION_NAMES, ChatChangeMessageSchema, ChatSnapshotMessageSchema, ChatSubscribeSchema, ChatUnavailableMessageSchema, ChatUnsubscribeSchema, MAX_CHAT_SUBSCRIPTIONS, MAX_MESSAGE_CHARS, MAX_MESSAGE_IMAGES, MAX_PAGE, ClientMessageSchema, ServerMessageSchema } from "../src/index.js";
 import { RowSchema } from "@herdr-web/agents/rows";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -48,6 +48,13 @@ describe("PROTOCOL.md, chat on the main socket", () => {
     expect(MAX_MESSAGE_CHARS).toBe(100_000);
     expect(chat).toContain("`limit` 1 to 200");
     expect(MAX_PAGE).toBe(200);
+  });
+
+  it("the images of a send: at most 5, a number from 1 to 99, and the user row and pending say what they carry (DEV-45)", () => {
+    expect(chat).toContain("at most 5, each `{n, id}` with `n` a whole number from 1 to 99 used once");
+    expect(MAX_MESSAGE_IMAGES).toBe(5);
+    expect(chat).toContain("`pending` (messages sent while the agent works and not yet taken: `{id, text, mode: \"steer\"|\"followUp\", imageIds?}`");
+    expect(chat).toContain("`imageIds` (optional, absent when there are none: `[{n, id, expiresAt}]`");
   });
 });
 

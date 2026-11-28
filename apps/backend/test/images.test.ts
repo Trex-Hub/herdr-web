@@ -223,6 +223,56 @@ describe("files", () => {
   });
 });
 
+describe("when a file expires (what a chat row tells the browser)", () => {
+  it("is the file's mtime plus the lifetime, as find says it", async () => {
+    const store = ImageStore.open({ dir: folder(), ttlMs: TTL });
+    const id = await store.put(Buffer.from("abc"), "png");
+    expect(store.expiresAt(id)).toBe(fs.statSync(path.join(store.dir, id)).mtimeMs + TTL);
+    expect(store.expiresAt(id)).toBe(store.find(id)!.expiresAt);
+  });
+
+  it("is still the answer for a file past its lifetime that the sweep has not come to, which find no longer gives", () => {
+    const now = Date.now();
+    const store = ImageStore.open({ dir: folder(), ttlMs: TTL, now: () => now });
+    touch(store.dir, name(1), now - TTL - 5000);
+    expect(store.find(name(1))).toBeNull();
+    expect(store.expiresAt(name(1))).toBe(now - 5000);
+  });
+
+  it("counts from the file's own date: a lifetime other than 48 hours moves it", () => {
+    const store = ImageStore.open({ dir: folder(), ttlMs: HOUR_MS / 2 });
+    touch(store.dir, name(1), 1_000_000);
+    expect(store.expiresAt(name(1))).toBe(1_000_000 + HOUR_MS / 2);
+  });
+
+  it("is null when the file is gone, and for a name that is not an id, a link, a folder, or while images are off", () => {
+    const store = ImageStore.open({ dir: folder(), ttlMs: TTL });
+    expect(store.expiresAt(name(1))).toBeNull();
+    expect(store.expiresAt("../x")).toBeNull();
+    expect(store.expiresAt("notes.txt")).toBeNull();
+    expect(store.expiresAt("")).toBeNull();
+    const outside = path.join(folder(), "secret.png");
+    fs.writeFileSync(outside, "secret");
+    fs.symlinkSync(outside, path.join(store.dir, name(2)));
+    expect(store.expiresAt(name(2))).toBeNull();
+    fs.mkdirSync(path.join(store.dir, name(3)));
+    expect(store.expiresAt(name(3))).toBeNull();
+    const dir = folder();
+    touch(dir, name(4), Date.now());
+    expect(ImageStore.unavailable("a test").expiresAt(name(4))).toBeNull();
+  });
+
+  it("is null once the sweep deleted the file", () => {
+    let now = Date.now();
+    const store = ImageStore.open({ dir: folder(), ttlMs: TTL, now: () => now });
+    touch(store.dir, name(1), now);
+    expect(store.expiresAt(name(1))).not.toBeNull();
+    now += TTL + 1;
+    store.sweep();
+    expect(store.expiresAt(name(1))).toBeNull();
+  });
+});
+
 describe("the sweep", () => {
   it("deletes the files whose mtime is a lifetime old or more, and keeps the rest", () => {
     const dir = folder();

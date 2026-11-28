@@ -132,17 +132,28 @@ export class ImageStore {
 
   /** The file for an id: null for a name that is not an id, a file that is gone, and one past its lifetime (the sweep has not come yet). */
   find(id: string): StoredImage | null {
+    const stat = this.stat(id);
+    if (stat === null || stat.expiresAt <= this.now()) return null;
+    return { id, path: path.join(this.dir, id), size: stat.size, type: TYPE_OF_EXTENSION[id.slice(id.lastIndexOf(".") + 1) as ImageExtension], expiresAt: stat.expiresAt };
+  }
+
+  /**
+   * When the file for an id is deleted: its mtime plus the lifetime, in ms since epoch. Still the answer for a file past its lifetime that
+   * the sweep has not come to; null when there is no such file (or images are off). This is what a chat row tells the browser.
+   */
+  expiresAt(id: string): number | null {
+    return this.stat(id)?.expiresAt ?? null;
+  }
+
+  private stat(id: string): { size: number; expiresAt: number } | null {
     if (this.reason !== null || !IMAGE_ID.test(id)) return null;
-    const file = path.join(this.dir, id);
     let st: fs.Stats;
     try {
-      st = fs.lstatSync(file);
+      st = fs.lstatSync(path.join(this.dir, id));
     } catch {
       return null;
     }
-    const expiresAt = st.mtimeMs + this.ttlMs;
-    if (!st.isFile() || expiresAt <= this.now()) return null;
-    return { id, path: file, size: st.size, type: TYPE_OF_EXTENSION[id.slice(id.lastIndexOf(".") + 1) as ImageExtension], expiresAt };
+    return st.isFile() ? { size: st.size, expiresAt: st.mtimeMs + this.ttlMs } : null;
   }
 }
 

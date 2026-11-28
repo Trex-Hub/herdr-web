@@ -12,8 +12,8 @@ export type ImageType = keyof typeof IMAGE_TYPES;
 export type ImageExtension = (typeof IMAGE_TYPES)[ImageType];
 export const isImageType = (type: string): type is ImageType => Object.hasOwn(IMAGE_TYPES, type);
 
-/** 16 random bytes in base64url, then the extension. The only names the bridge reads or serves. */
-export const IMAGE_ID = /^[A-Za-z0-9_-]{22}\.(png|jpg|webp|gif)$/;
+/** 16 random bytes in base64url, then the extension. The only names the bridge reads or serves. Defined with the rows, which name an image by it. */
+export { IMAGE_ID } from "@herdr-web/agents/rows";
 
 /** The most one file may be (20 MB, as 20 × 1024 × 1024 bytes). */
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;

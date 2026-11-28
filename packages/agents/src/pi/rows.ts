@@ -1,6 +1,7 @@
 // Session entries on the active branch → rows. Pure: the same entries give the same rows with the
 // same ids. A row's id is its entry's id, plus `.<n>` for the n-th block of an assistant message.
 import { DETAILS_CUT, TOOL_ARG_CUT, TOOL_RESULT_CUT, type NoticeRow, type Row, type Todos, type ToolRow } from "../rows.js"
+import { showImages, type ThreadImages } from "./images.js"
 import { isRecord, type Entry } from "./session-log.js"
 import { readSnapshot, rowDetails, TODO_TOOL, TodoWalk } from "./todos.js"
 
@@ -18,10 +19,12 @@ interface Walk {
   effort: string | null
   /** The model of the latest `model_change` entry; null until the first, which is the session's start and is not shown. */
   model: string | null
+  /** Where uploaded images are kept; a user's `[Image #n: <path>]` into it is shown as `[Image #n]`. */
+  images: ThreadImages | undefined
 }
 
-export function buildRows(path: Entry[], broken: number[], working: boolean, unreadable: string | null = null): BuiltRows {
-  const walk: Walk = { effort: null, model: null }
+export function buildRows(path: Entry[], broken: number[], working: boolean, unreadable: string | null = null, images?: ThreadImages): BuiltRows {
+  const walk: Walk = { effort: null, model: null, images }
   // Pieces keyed by file line, so unreadable lines land where they sit in the file.
   const pieces: { line: number; rows: Row[] }[] = []
   const toolRows = new Map<string, ToolRow>()
@@ -145,7 +148,8 @@ function messageRows(entry: Entry, toolRows: Map<string, ToolRow>, resultEntry: 
   switch (message.role) {
     case "user": {
       const { text, images } = contentText(message.content)
-      return [{ kind: "user", id: entry.id, at: at(entry), text, images }]
+      const shown = showImages(text, walk.images)
+      return [{ kind: "user", id: entry.id, at: at(entry), text: shown.text, images, ...(shown.imageIds.length > 0 && { imageIds: shown.imageIds }) }]
     }
     case "assistant":
       return assistantRows(entry, message, toolRows, walk.effort)

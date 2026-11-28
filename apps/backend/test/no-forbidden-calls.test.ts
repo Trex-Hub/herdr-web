@@ -58,7 +58,7 @@ describe("what a test may start", () => {
       if (/dist["',/ ]*index\.js|dist\/index\.js/.test(text)) expect(text, `${file} starts the backend`).toMatch(/assertLiveDirUnderTmp|PI_LIVE_DIR/);
       // Left to its default the bridge would read herdr-app's real shared.json under ~/.config.
       if (/dist["',/ ]*index\.js|dist\/index\.js/.test(text)) expect(text, `${file} starts the backend`).toContain("HW_HERDR_APP_SHARED");
-      // Likewise its image folder: left to its default it is `<tmpdir>/herdr-web-images-<uid>`, where Devendra's own uploads are.
+      // Likewise its image folder: left to its default it is `<tmpdir>/herdr-web-images-<uid>`, where your own uploads are.
       if (/dist["',/ ]*index\.js|dist\/index\.js/.test(text)) expect(text, `${file} starts the backend`).toMatch(/HERDR_WEB_IMAGE_DIR|scratchEnv|scratch\(/);
       expect(text, `${file} builds a ChatHub on a folder that is not under /tmp`).not.toMatch(/new ChatHub\(\{[^}]*liveDir: (piLiveDir\(|process\.env|os\.homedir)/);
     }

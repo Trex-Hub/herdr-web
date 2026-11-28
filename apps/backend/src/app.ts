@@ -150,7 +150,7 @@ export function createApp({ session, auth, limiter, origins, chat, images }: App
 
   // The operations that change core. Each needs the cookie (and, from a browser, an allowed Origin: see above).
   const operations = new Operations(session);
-  const chatOperations = new ChatOperations(session, chat);
+  const chatOperations = new ChatOperations(session, chat, images);
   interface Parser {
     safeParse(value: unknown): { success: true; data: unknown } | { success: false; error: { issues: Array<{ path: PropertyKey[]; message: string }> } };
   }
