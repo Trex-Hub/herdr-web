@@ -10,6 +10,9 @@ export const MAX_EDGE = 2000
 /** Quality for what a canvas writes as JPEG or WebP. PNG has none. */
 export const QUALITY = 0.9
 
+/** Whether a drag carries files (and not, say, selected text). */
+export const hasFiles = (transfer: DataTransfer | null): boolean => transfer !== null && Array.from(transfer.types ?? []).includes("Files")
+
 /** The file input's `accept`. */
 export const ACCEPT = "image/png,image/jpeg,image/webp,image/gif"
 

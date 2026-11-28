@@ -81,6 +81,8 @@ To open the app from another address, add that address's origin to `HERDR_WEB_OR
 
 The Return key setting (Automatic, Return sends, Return adds a line) is not a backend or build setting. It is kept in this browser's local storage, like the theme, and is changed from the Return key menu in the sidebar's footer, next to the theme toggle. What each choice does is in [chat.md](chat.md#the-return-key).
 
+Images have no setting in the browser. How long the backend keeps them, and where, are `HERDR_WEB_IMAGE_TTL_HOURS` and `HERDR_WEB_IMAGE_DIR` above; what the composer does with them is in [chat.md](chat.md#images).
+
 ## Debugging endpoints
 
 ```sh

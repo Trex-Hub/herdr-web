@@ -13,6 +13,7 @@ import { capitalise, formatDuration, formatTokens, mainArgumentParts, modelName,
 import { cn } from "@/lib/utils"
 import { WithApprovalLine } from "./approval-line"
 import { Markdown } from "./markdown"
+import { MessageText } from "./message-text"
 import { messageView } from "./message-views"
 import { toolView } from "./tools"
 
@@ -21,7 +22,9 @@ export function UserRowView({ row }: { row: UserRow }) {
     <Message align="end" data-testid="row-user" data-row-id={row.id}>
       <MessageContent>
         <Bubble variant="secondary" align="end">
-          <BubbleContent className="whitespace-pre-wrap text-[15px] leading-[1.6]">{row.text}</BubbleContent>
+          <BubbleContent className="whitespace-pre-wrap text-[15px] leading-[1.6]">
+            <MessageText text={row.text} images={row.imageIds} />
+          </BubbleContent>
         </Bubble>
         {row.images > 0 && (
           <span className="self-end px-1 text-xs text-muted-foreground">

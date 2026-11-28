@@ -113,7 +113,8 @@ A question from `ask_user` is not shown twice: it has its own panel (or, for a p
 ## The composer
 
 - The **Send** button sends. So do ⌘+Return and Ctrl+Return, in every mode of the Return key.
-- A draft is kept per terminal, long pastes included, until the page is reloaded.
+- The **+** button (left of the model picker) attaches images: see [Images](#images).
+- A draft is kept per terminal, long pastes and images included, until the page is reloaded.
 - While the agent works, a **Stop** button shows, and a message you send waits as pending until the agent takes it.
 - Model and effort pickers switch pi's model and thinking level.
 - A message can be up to 100,000 characters, counted after long pastes are put back in. If it is longer, nothing is sent and a sentence under the box says how long it is.
@@ -141,6 +142,29 @@ Pasting more than 10 lines, or more than 2,000 characters, does not fill the box
 - **The token stands for the text** only while it is whole in the box. Type inside it and it becomes plain characters. Cut it and paste it back, in the same box, and it is the same paste again. Once the box is empty, and after every send, the pastes are forgotten and the numbering starts again.
 - **When you send,** every token is replaced by its text, in place, and the whole thing goes to pi as one message. What you typed is trimmed at the start and the end of the message; a paste is sent exactly as it was, spaces and blank lines at its edges included. The thread shows what was sent, not the tokens. If the send fails, the draft stays as it was.
 - **Slash commands** are read after the pastes are put back, so a paste that starts with `/compact keep the plan` is the `/compact` command, as if it had been typed.
+
+### Images
+
+Attach a picture and say where it goes in the message. Three ways, all the same from there:
+
+- **Paste** an image (a screenshot copied to the clipboard) into the box. When the clipboard has text as well, the text wins and is pasted as text, as a [long paste](#long-pastes) if it is long; the image is not attached.
+- **Drop** files on the box. While they are over it, the box shows "Drop images to attach". A file dropped anywhere else on the chat page is not opened by the browser in place of the app; nothing happens with it. The box is the only place that takes files.
+- **Tap +** and pick files. On a phone the picker offers the photo library and the camera.
+
+Each image goes up at once. A marker, `[Image #1]`, goes into the text at the caret (with a space either side where one is needed; a paste replaces what is selected, a drop or the picker adds at the caret), and a chip joins the long-paste chips above the box, in the order of the markers: a thumbnail, "Image #1 · name" and ✕. A bar along the chip's foot shows how far the upload is. **Send waits** until every upload is done; a message of images alone is a message. Move the marker, or write around it, as with any text: `compare [Image #1] with [Image #2]` goes to pi in that order.
+
+- **Tap a chip's label** to see the picture in the viewer (a dialog on a wide screen, the whole screen on a phone): "Image #1" and the file's name, the picture as picked, and **Close** (Esc does the same).
+- **The ✕ on a chip** takes the image out: its marker goes with one space beside it, in every copy of the marker. Backspace right after a marker (or Delete right before it) takes that marker, and the chip with it. A marker that is edited into something else is plain text and the chip goes. The image is kept (as a paste is) until the box is empty, so an undo that brings the marker back brings the image with it. Removing an image does not delete its upload; it expires like the others.
+- **Numbers** are the image's own, counted up from 1 apart from the pastes' and not used again until the box is emptied or a message is sent. A message takes up to 5 images, each up to 20 MB; the numbers go to 99 within one draft.
+- **Refused files** get one sentence under the box each (the same sentence is not said twice) and the other files in the same drop or pick still go ahead. In this order: HEIC or HEIF ("HEIC images can't be sent. Export it as JPEG or PNG."), not a PNG, JPEG, WebP or GIF ("Only PNG, JPEG, WebP and GIF images can be sent."), over 20 MB ("<name> is over 20 MB."), a sixth image ("A message takes at most 5 images."). The backend checks the same again, by the file's bytes.
+- **Big pictures are made smaller.** One whose long edge is over 2,000 px is redrawn at 2,000 px by the browser, in its own type (PNG stays PNG; JPEG and WebP at quality 0.9). A GIF and an animated WebP are never redrawn, and neither is a file the browser cannot read: it goes up as it is. One that is still over 20 MB after that is refused as above.
+- **A failed upload** takes its chip and marker away and shows the backend's sentence ("Images are off: …", "Cannot reach the backend.", …), also when you were looking at another pane at the time: the sentence is under the box when you come back.
+- **What pi is sent** is plain text: each marker becomes `[Image #1: /path/to/the/file]`, the file in the folder the backend keeps ([Uploaded images](configuration.md#uploaded-images)), and the agent reads it with its `read` tool, as it would a path typed in its own terminal. A path never comes from the browser. A message with images does not go with `/compact`, `/name` or one of pi's own commands ("Images can't go with /compact."); a skill or template is sent with its paths like any message.
+
+In the thread a message shows its markers as chips in the run of the text: an image icon and "Image #1", in the bubble and in the pending bubbles above the box. The line "2 images attached" is the count of images pi itself received as image blocks and does not change. **Tap a chip** to open the picture from the backend, in the viewer.
+
+- **Expiry.** The backend keeps an image for 48 hours by default (`HERDR_WEB_IMAGE_TTL_HOURS`). After that the chip reads "Image #1 · expired", muted, and the viewer says "This image has expired." The page works it out from the time the backend gave with the row, so no new row is needed; a chip that finds the backend answering 404 for its picture goes muted the same way, and so does every other chip of that picture. A draft whose picture has expired is refused at Send ("Image #1 has expired. Remove it and attach it again.") and stays as it was.
+- If the picture fails to load for another reason, the viewer says "This image could not be loaded." and the chip stays as it is.
 
 ### Slash commands
 

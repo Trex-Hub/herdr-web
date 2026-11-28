@@ -371,16 +371,74 @@ describe("the upload", () => {
     expect(sendButton().disabled).toBe(false)
   })
 
-  it("an upload that fails while the composer is away takes its image out of the draft", async () => {
+  it("an upload that fails while the composer is away takes its image out of the draft, and says why when the composer is back", async () => {
     const h = held()
     const first = setup({}, { uploadImage: h.uploadImage })
     pasteFiles(first.input(), [file()])
     await waitFor(() => expect(h.ups).toHaveLength(1))
     first.view.unmount()
-    await act(async () => h.ups[0]!.fail("nope"))
+    await act(async () => h.ups[0]!.fail("This image is over 20 MB."))
     const again = setup({ actions: first.a })
     expect(again.input().value).toBe("")
     expect(chips()).toHaveLength(0)
+    expect(error()).toBe("This image is over 20 MB.")
+    // it is said once: the next time the composer comes back it is not there again
+    again.view.unmount()
+    setup({ actions: first.a })
+    expect(error()).toBeNull()
+  })
+
+  it("several that fail while it is away are all said, each sentence once; and only to the draft they belong to", async () => {
+    const h = held()
+    const first = setup({}, { uploadImage: h.uploadImage })
+    pasteFiles(first.input(), [file("a.png"), file("b.png"), file("c.png")])
+    await waitFor(() => expect(h.ups).toHaveLength(3))
+    first.view.unmount()
+    await act(async () => h.ups[0]!.fail("Cannot reach the backend."))
+    await act(async () => h.ups[1]!.fail("Images are off: there is no folder for them."))
+    await act(async () => h.ups[2]!.fail("Cannot reach the backend."))
+    const other = setup({ draftKey: "t2" })
+    expect(error()).toBeNull()
+    other.view.unmount()
+    const again = setup({ actions: first.a })
+    expect(again.input().value).toBe("")
+    expect(error()).toBe("Cannot reach the backend. Images are off: there is no folder for them.")
+  })
+
+  it("what the page forgets (clearDrafts) it does not say later", async () => {
+    const h = held()
+    const first = setup({}, { uploadImage: h.uploadImage })
+    pasteFiles(first.input(), [file()])
+    await waitFor(() => expect(h.ups).toHaveLength(1))
+    first.view.unmount()
+    await act(async () => h.ups[0]!.fail("Cannot reach the backend."))
+    clearDrafts()
+    setup({ actions: first.a })
+    expect(error()).toBeNull()
+  })
+
+  it("a failure that arrives while it is on screen is said at once, and nothing is left for a later visit", async () => {
+    const h = held()
+    const first = setup({}, { uploadImage: h.uploadImage })
+    pasteFiles(first.input(), [file()])
+    await waitFor(() => expect(h.ups).toHaveLength(1))
+    await act(async () => h.ups[0]!.fail("Cannot reach the backend."))
+    expect(error()).toBe("Cannot reach the backend.")
+    first.view.unmount()
+    setup({ actions: first.a })
+    expect(error()).toBeNull()
+  })
+
+  it("one for an image that was removed while it went up is not said, away or not", async () => {
+    const h = held()
+    const first = setup({}, { uploadImage: h.uploadImage })
+    pasteFiles(first.input(), [file()])
+    await waitFor(() => expect(h.ups).toHaveLength(1))
+    fireEvent.click(screen.getByTestId("image-chip-remove"))
+    first.view.unmount()
+    await act(async () => h.ups[0]!.fail("nope"))
+    setup({ actions: first.a })
+    expect(error()).toBeNull()
   })
 
   it("the chip's thumbnail is the file as it was picked, and its URL is let go of when the image is gone for good", async () => {
@@ -605,6 +663,54 @@ describe("the chip row", () => {
     fireEvent.click(sendButton())
     await waitFor(() => expect(a.calls["send"]).toHaveLength(1))
     expect(a.calls["send"]![0]).toEqual([`${long} [Image #1]`, [{ n: 1, id: imageId(1) }]])
+  })
+})
+
+describe("the viewer from a chip in the composer", () => {
+  it("a tap on the chip opens the picture as it was picked, with its number and name, while it is still going up too", async () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:picked")
+    const h = held()
+    const { input } = setup({}, { uploadImage: h.uploadImage })
+    pasteFiles(input(), [file("screen shot.png")])
+    await waitFor(() => expect(h.ups).toHaveLength(1))
+    fireEvent.click(screen.getByTestId("image-chip-open"))
+    const viewer = screen.getByTestId("image-viewer")
+    expect(within(viewer).getByTestId("image-viewer-title").textContent).toBe("Image #1")
+    expect(viewer.textContent).toContain("screen shot.png")
+    expect((within(viewer).getByTestId("image-viewer-image") as HTMLImageElement).getAttribute("src")).toBe("blob:picked")
+    fireEvent.click(within(viewer).getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(screen.queryByTestId("image-viewer")).toBeNull())
+    expect(chips()).toHaveLength(1) // closing is not removing
+    expect(input().value).toBe("[Image #1] ")
+  })
+
+  it("a picture that will not show says so, and asks the backend nothing: it is a file of this page, not an upload", () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+    const { input } = setup()
+    pasteFiles(input(), [file()])
+    fireEvent.click(screen.getByTestId("image-chip-open"))
+    fireEvent.error(screen.getByTestId("image-viewer-image"))
+    expect(screen.getByTestId("image-viewer-gone").textContent).toBe("This image could not be loaded.")
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("Remove is still its own button, and the viewer is not the thing that removes", () => {
+    const { input } = setup()
+    pasteFiles(input(), [file()])
+    expect(screen.getByTestId("image-chip-open").getAttribute("aria-label")).toBeNull()
+    fireEvent.click(screen.getByTestId("image-chip-remove"))
+    expect(chips()).toHaveLength(0)
+    expect(screen.queryByTestId("image-viewer")).toBeNull()
+  })
+
+  it("opens for a chip while the composer is off: looking at a picture changes nothing", () => {
+    const { input, view, props } = setup()
+    pasteFiles(input(), [file()])
+    view.rerender(<Composer {...props} disabledReason="Disconnected." />)
+    expect(input().disabled).toBe(true)
+    expect((screen.getByTestId("image-chip-remove") as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByTestId("image-chip-open"))
+    expect(screen.getByTestId("image-viewer-title").textContent).toBe("Image #1")
   })
 })
 

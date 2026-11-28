@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { ArrowUp, ClipboardPaste, Plus, Square, Terminal, X } from "lucide-react"
 import type { Capabilities, Live } from "@herdr-web/agents/rows"
 import { MAX_MESSAGE_CHARS } from "@herdr-web/protocol"
+import { ImageViewer } from "@/components/chat/image-viewer"
 import { PasteSheet } from "@/components/chat/paste-sheet"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
@@ -13,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { sentence, type ChatActions } from "@/lib/chat/actions"
 import { blankDraft, change, chipsInOrder, dropImage, grouped, imagesInOrder, insertImage, insertPaste, inlinePaste, isLongPaste, MAX_IMAGES, normalizeNewlines, outgoing, outgoingImages, pasteLabel, pastesInOrder, patchImage, removeImage, removePaste, savePaste, uploading, type Attached, type Draft, type Edit } from "@/lib/chat/draft"
 import { capitalise, formatTokens, parseSlash } from "@/lib/chat/format"
-import { ACCEPT, prepare, sortFiles, TOO_MANY } from "@/lib/chat/images"
+import { ACCEPT, hasFiles, prepare, sortFiles, TOO_MANY } from "@/lib/chat/images"
 import { returnSends, useReturnKey, useTouchDevice } from "@/lib/return-key"
 
 /** Drafts live in memory only, per agent, so moving between panes does not lose what was typed, pasted or attached. */
@@ -25,6 +26,9 @@ interface View {
   fail(message: string): void
 }
 const views = new Map<string, View>()
+
+/** What an upload failed with while its composer was not on screen, kept for the draft until that composer is back. */
+const notices = new Map<string, string>()
 
 /** Counts up for the life of the page: one image's name, whatever number its marker has. */
 let uids = 0
@@ -46,7 +50,7 @@ function update(key: string, f: (draft: Draft) => Draft) {
   views.get(key)?.set(next)
 }
 
-/** Prepare a file and put it up; the chip is the draft's `uid` image. When it fails the image and its marker go, and the composer says why. */
+/** Prepare a file and put it up; the chip is the draft's `uid` image. When it fails the image and its marker go, and the composer says why: now, or when it is back. */
 async function upload(key: string, actions: ChatActions, uid: number, file: File) {
   try {
     const blob = await prepare(file)
@@ -56,17 +60,21 @@ async function upload(key: string, actions: ChatActions, uid: number, file: File
     // Not told of an image that is no longer in the draft: it was sent, or the draft cleared, while it went up.
     if (!drafts.get(key)?.images.some((i) => i.uid === uid)) return
     update(key, (d) => dropImage(d, uid))
-    views.get(key)?.fail(sentence(e))
+    const why = sentence(e)
+    const view = views.get(key)
+    if (view) view.fail(why)
+    else {
+      const said = notices.get(key)
+      if (!said?.includes(why)) notices.set(key, said ? `${said} ${why}` : why)
+    }
   }
 }
 
 export const clearDrafts = () => {
   for (const draft of drafts.values()) for (const image of draft.images) URL.revokeObjectURL(image.url)
   drafts.clear()
+  notices.clear()
 }
-
-/** Whether a drag carries files (and not, say, selected text). */
-const hasFiles = (transfer: DataTransfer | null): boolean => transfer !== null && Array.from(transfer.types ?? []).includes("Files")
 
 const MAX_LINES = 8
 
@@ -148,17 +156,17 @@ function Chooser({ label, testId, items, current, onChoose, onError, disabled }:
 }
 
 /** An image in the chip row: its thumbnail, its marker's number and name, a bar while it goes up, and Remove. */
-function ImageChip({ image, disabled, onRemove }: { image: Attached; disabled: boolean; onRemove: () => void }) {
+function ImageChip({ image, disabled, onOpen, onRemove }: { image: Attached; disabled: boolean; onOpen: () => void; onRemove: () => void }) {
   const up = image.id === null
   const label = `Image #${image.n}`
   return (
     <span data-testid="image-chip" data-n={image.n} data-state={up ? "uploading" : "ready"} className="relative inline-flex h-9 max-w-full items-center overflow-hidden rounded-lg border border-border bg-muted/60 text-xs font-normal text-foreground">
-      <span className="flex h-full min-w-0 items-center gap-1.5 pr-1 pl-1.5">
+      <button type="button" data-testid="image-chip-open" className="flex h-full min-w-0 items-center gap-1.5 rounded-l-lg pr-1 pl-1.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50" onClick={onOpen}>
         <img src={image.url} alt="" data-testid="image-chip-thumb" className={cn("size-6 shrink-0 rounded-md object-cover", up && "opacity-60")} />
         <span className="truncate">
           {label} <span className="text-muted-foreground">· {image.name}</span>
         </span>
-      </span>
+      </button>
       <button type="button" data-testid="image-chip-remove" aria-label={`Remove ${label}`} disabled={disabled} className="flex h-full w-9 shrink-0 items-center justify-center rounded-r-lg text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none" onClick={onRemove}>
         <X className="size-3.5" />
       </button>
@@ -188,6 +196,7 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
   const text = draft.text
   const [dropping, setDropping] = useState(false) // a drag with files is over the composer
   const [editing, setEditing] = useState<number | null>(null) // the paste open in the sheet
+  const [viewing, setViewing] = useState<number | null>(null) // the image open in the viewer
   const [tooLong, setTooLong] = useState<number | null>(null) // the length of the message that was too long to send
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -207,10 +216,15 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
   const reason = disabledReason ?? capabilities.disabled ?? (capabilities.send ? null : "This agent cannot take messages.")
   const disabled = reason !== null
 
-  // Uploads that end while this is on screen come in through here.
+  // Uploads that end while this is on screen come in through here. One that ended while it was not has left its sentence.
   useEffect(() => {
     const view: View = { set: setDraft, fail: setError }
     views.set(draftKey, view)
+    const said = notices.get(draftKey)
+    if (said !== undefined) {
+      notices.delete(draftKey)
+      setError(said)
+    }
     return () => {
       if (views.get(draftKey) === view) views.delete(draftKey)
     }
@@ -325,6 +339,7 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
   const shownError = error ?? selectorError ?? (tooLong !== null ? `This message is ${grouped(tooLong)} characters. The most is ${grouped(MAX_MESSAGE_CHARS)}.` : null)
   const chips = chipsInOrder(draft)
   const sheetPaste = editing === null ? null : (pastesInOrder(draft).find((p) => p.n === editing) ?? null)
+  const viewed = viewing === null ? null : (imagesInOrder(draft).find((i) => i.n === viewing) ?? null)
   const busy = uploading(draft)
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-3" data-testid="composer" data-disabled={disabled}>
@@ -387,7 +402,7 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
                   </button>
                 </span>
               ) : (
-                <ImageChip key={`i${chip.image.n}`} image={chip.image} disabled={disabled} onRemove={() => apply(removeImage(latest(), chip.image.n))} />
+                <ImageChip key={`i${chip.image.n}`} image={chip.image} disabled={disabled} onOpen={() => setViewing(chip.image.n)} onRemove={() => apply(removeImage(latest(), chip.image.n))} />
               ),
             )}
           </InputGroupAddon>
@@ -484,6 +499,7 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
           onClose={() => setEditing(null)}
         />
       )}
+      {viewed && <ImageViewer key={viewed.uid} label={`Image #${viewed.n}`} src={viewed.url} note={viewed.name} onClose={() => setViewing(null)} />}
       {shownError && (
         <p role="alert" data-testid="composer-error" className="pt-1 text-xs text-destructive">
           {shownError}
