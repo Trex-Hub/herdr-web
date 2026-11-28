@@ -1,0 +1,244 @@
+import { describe, expect, it } from "vitest"
+import { blankDraft, change, expand, inlinePaste, insertPaste, isLongPaste, lineCount, normalizeNewlines, pasteLabel, pasteSize, pasteToken, pastesInOrder, removePaste, savePaste, tokenSpans, type Draft } from "@/lib/chat/draft"
+
+const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n")
+const chars = (n: number) => "x".repeat(n)
+
+/** A draft after pasting each text at the end, in turn, the way the composer does. */
+function pasted(...texts: string[]): Draft {
+  let draft = blankDraft()
+  for (const t of texts) draft = insertPaste(draft, draft.text.length, draft.text.length, t).draft
+  return draft
+}
+
+describe("what is a long paste", () => {
+  it("is over 10 lines or over 2,000 characters; 10 lines and exactly 2,000 characters stay text", () => {
+    expect(isLongPaste(lines(10))).toBe(false)
+    expect(isLongPaste(lines(11))).toBe(true)
+    expect(isLongPaste(chars(2000))).toBe(false)
+    expect(isLongPaste(chars(2001))).toBe(true)
+    expect(isLongPaste("")).toBe(false)
+  })
+  it("counts lines after \\r\\n (and a lone \\r) became \\n, and a final newline ends a line instead of starting one", () => {
+    expect(normalizeNewlines("a\r\nb\rc\nd")).toBe("a\nb\nc\nd")
+    const crlf = normalizeNewlines(Array.from({ length: 10 }, (_, i) => `l${i}`).join("\r\n"))
+    expect(lineCount(crlf)).toBe(10)
+    expect(isLongPaste(crlf)).toBe(false)
+    expect(isLongPaste(normalizeNewlines(Array.from({ length: 11 }, (_, i) => `l${i}`).join("\r\n")))).toBe(true)
+    expect(lineCount("a\nb\n")).toBe(2)
+    expect(lineCount("\n")).toBe(1)
+    expect(lineCount("")).toBe(1)
+    expect(isLongPaste(`${lines(10)}\n`)).toBe(false)
+    expect(isLongPaste(`${lines(11)}\n`)).toBe(true)
+  })
+})
+
+describe("the token and its label", () => {
+  it("says lines over 10 lines and chars otherwise, always grouped the en-US way, with a middle dot (U+00B7) between spaces", () => {
+    expect(pasteToken({ n: 1, text: lines(42) })).toBe("[Pasted text #1 \u00b7 42 lines]")
+    expect(pasteToken({ n: 7, text: chars(3412) })).toBe("[Pasted text #7 \u00b7 3,412 chars]")
+    expect(pasteLabel({ n: 2, text: lines(1234) })).toBe("Pasted text #2 \u00b7 1,234 lines")
+    expect(pasteToken({ n: 1, text: lines(11) })).toContain(" \u00b7 11 lines]")
+  })
+  it("a text edited down says chars (or a single char), and one over 10 lines with few characters still says lines", () => {
+    expect(pasteSize("abc")).toBe("3 chars")
+    expect(pasteSize("a")).toBe("1 char")
+    expect(pasteSize(lines(3))).toBe(`${lines(3).length} chars`)
+    expect(pasteSize("\n".repeat(11))).toBe("11 lines")
+  })
+  it("does not follow the browser's locale", () => {
+    const original = Number.prototype.toLocaleString
+    Number.prototype.toLocaleString = function (this: number, locale?: string | string[], options?: Intl.NumberFormatOptions) {
+      return original.call(this, locale === "en-US" ? "en-US" : "de-DE", options)
+    }
+    try {
+      expect(pasteSize(chars(3412))).toBe("3,412 chars")
+    } finally {
+      Number.prototype.toLocaleString = original
+    }
+  })
+})
+
+describe("pasting", () => {
+  it("puts the token at the caret and the caret after it, keeping the text around it", () => {
+    const draft: Draft = { ...blankDraft(), text: "before after" }
+    const log = chars(3000)
+    const edit = insertPaste(draft, 7, 7, log)
+    const token = "[Pasted text #1 \u00b7 3,000 chars]"
+    expect(edit.draft.text).toBe(`before ${token}after`)
+    expect(edit.caret).toBe(7 + token.length)
+    expect(edit.draft.pastes).toEqual([{ n: 1, text: log }])
+    expect(edit.draft.next).toBe(2)
+  })
+  it("replaces the selection, and a token inside it takes its paste along", () => {
+    const one = pasted(chars(2500))
+    const text = `a ${one.text} b`
+    const draft = { ...one, text }
+    const edit = insertPaste(draft, 0, text.length, lines(12))
+    expect(edit.draft.text).toBe("[Pasted text #2 \u00b7 12 lines]")
+    expect(edit.draft.pastes.map((p) => p.n)).toEqual([2])
+  })
+  it("numbers count up and are not reused while the draft has text, and start again at 1 once it is empty", () => {
+    let draft = pasted(chars(2500), chars(2600), chars(2700))
+    expect(draft.pastes.map((p) => p.n)).toEqual([1, 2, 3])
+    draft = removePaste(draft, 3).draft
+    draft = insertPaste(draft, draft.text.length, draft.text.length, chars(2800)).draft
+    expect(draft.pastes.map((p) => p.n)).toEqual([1, 2, 4]) // 3 is not handed out again
+    for (const n of [1, 2, 4]) draft = removePaste(draft, n).draft
+    expect(draft).toEqual(blankDraft())
+    expect(insertPaste(draft, 0, 0, chars(2500)).draft.pastes.map((p) => p.n)).toEqual([1])
+  })
+})
+
+describe("the chip order", () => {
+  it("follows the tokens in the text, not the order they were pasted in", () => {
+    const draft = pasted(chars(2500), chars(2600))
+    const [first, second] = draft.pastes
+    const swapped = { ...draft, text: `${pasteToken(second!)} then ${pasteToken(first!)}` }
+    expect(pastesInOrder(swapped).map((p) => p.n)).toEqual([2, 1])
+    expect(tokenSpans(swapped).map((s) => s.n)).toEqual([2, 1])
+  })
+})
+
+describe("deleting a token", () => {
+  const withText = () => {
+    const draft = pasted(chars(2500))
+    return { ...draft, text: `intro ${draft.text} outro` }
+  }
+  const at = (draft: Draft) => tokenSpans(draft)[0]!
+
+  it("Backspace just after it takes the whole token and its paste, and the caret stays where the token began", () => {
+    const draft = withText()
+    const { start, end } = at(draft)
+    const typed = draft.text.slice(0, end - 1) + draft.text.slice(end) // the browser removed the last "]"
+    const edit = change(draft, typed, end - 1, "deleteContentBackward")
+    expect(edit.draft.text).toBe("intro  outro")
+    expect(edit.draft.pastes).toEqual([])
+    expect(edit.caret).toBe(start)
+  })
+  it("Delete just before it does the same", () => {
+    const draft = withText()
+    const { start } = at(draft)
+    const typed = draft.text.slice(0, start) + draft.text.slice(start + 1) // the browser removed the first "["
+    const edit = change(draft, typed, start, "deleteContentForward")
+    expect(edit.draft.text).toBe("intro  outro")
+    expect(edit.draft.pastes).toEqual([])
+    expect(edit.caret).toBe(start)
+  })
+  it("Backspace right after a token followed by a ']' still removes the whole token, though the text alone looks unchanged", () => {
+    const base = pasted(chars(2500))
+    const draft = { ...base, text: `${base.text}]` }
+    const { end } = at(draft)
+    const typed = draft.text.slice(0, end - 1) + draft.text.slice(end)
+    expect(change(draft, typed, end - 1, "deleteContentBackward").draft.text).toBe("]")
+  })
+  it("any other edit that breaks the token drops the paste and leaves the characters as text", () => {
+    const draft = withText()
+    const { start, end } = at(draft)
+    const middle = start + 10
+    const cases: [string, string, string | undefined][] = [
+      ["a character typed inside", draft.text.slice(0, middle) + "Z" + draft.text.slice(middle), "insertText"],
+      ["a character in the middle deleted", draft.text.slice(0, middle) + draft.text.slice(middle + 1), "deleteContentBackward"],
+      ["Backspace after the token, but a word at a time", draft.text.slice(0, start) + draft.text.slice(end), "deleteWordBackward"],
+      ["Backspace after the token, with no input type (a test's change event)", draft.text.slice(0, end - 1) + draft.text.slice(end), undefined],
+      ["Backspace in the middle of the token", draft.text.slice(0, middle - 1) + draft.text.slice(middle), "deleteContentBackward"],
+    ]
+    for (const [name, typed, inputType] of cases) {
+      const edit = change(draft, typed, middle, inputType)
+      expect(edit.draft.pastes, name).toEqual([])
+      expect(edit.draft.text, name).toBe(typed)
+    }
+  })
+  it("leaves another paste and the typed text alone", () => {
+    const draft = pasted(chars(2500), chars(2600))
+    const [one] = tokenSpans(draft)
+    const typed = draft.text.slice(0, one!.start) + draft.text.slice(one!.end)
+    expect(change(draft, typed, one!.start, "deleteWordBackward").draft.pastes.map((p) => p.n)).toEqual([2])
+  })
+  it("emptying the draft by typing starts the numbering again", () => {
+    const draft = pasted(chars(2500), chars(2600))
+    expect(change(draft, "", 0, "deleteContentBackward").draft).toEqual(blankDraft())
+  })
+  it("a typed edit elsewhere keeps every paste", () => {
+    const draft = withText()
+    const typed = `hello ${draft.text}`
+    const edit = change(draft, typed, 6, "insertText")
+    expect(edit.draft.pastes).toHaveLength(1)
+    expect(edit.caret).toBe(6)
+  })
+  it("the same token twice is one token and one typed copy: the first one is the paste", () => {
+    const base = pasted(chars(2500))
+    const token = base.text
+    const draft = { ...base, text: `${token} ${token}` }
+    expect(tokenSpans(draft)).toEqual([{ n: 1, start: 0, end: token.length }])
+    expect(expand(draft)).toBe(`${chars(2500)} ${token}`)
+  })
+})
+
+describe("the chip's remove button", () => {
+  it("takes the token and the paste, leaving the rest of the text", () => {
+    const draft = pasted(chars(2500), lines(12))
+    const edit = removePaste({ ...draft, text: `a ${draft.text} b` }, 1)
+    expect(edit.draft.text).toBe("a [Pasted text #2 \u00b7 12 lines] b")
+    expect(edit.draft.pastes.map((p) => p.n)).toEqual([2])
+  })
+})
+
+describe("the sheet", () => {
+  it("Save replaces the text and the label, in place", () => {
+    const draft = pasted(lines(42))
+    const text = `look: ${draft.text} please`
+    const edit = savePaste({ ...draft, text }, 1, lines(15))
+    expect(edit.draft.text).toBe("look: [Pasted text #1 \u00b7 15 lines] please")
+    expect(edit.draft.pastes).toEqual([{ n: 1, text: lines(15) }])
+    expect(edit.caret).toBe("look: [Pasted text #1 \u00b7 15 lines]".length)
+  })
+  it("Save of a short text keeps it a paste, labelled in chars", () => {
+    const edit = savePaste(pasted(lines(42)), 1, "just this")
+    expect(edit.draft.text).toBe("[Pasted text #1 \u00b7 9 chars]")
+    expect(edit.draft.pastes).toHaveLength(1)
+  })
+  it("Save of an empty text removes the paste and its token", () => {
+    const draft = pasted(lines(42), chars(2500))
+    const edit = savePaste(draft, 1, "")
+    expect(edit.draft.text).toBe("[Pasted text #2 \u00b7 2,500 chars]")
+    expect(edit.draft.pastes.map((p) => p.n)).toEqual([2])
+    expect(savePaste(pasted(lines(42)), 1, "").draft).toEqual(blankDraft())
+  })
+  it("Save turns \\r\\n into \\n", () => {
+    expect(savePaste(pasted(lines(42)), 1, "a\r\nb").draft.pastes[0]!.text).toBe("a\nb")
+  })
+  it("Insert as plain text puts the text where the token was, drops the paste, and leaves the caret after the text", () => {
+    const draft = pasted(lines(42))
+    const edit = inlinePaste({ ...draft, text: `A ${draft.text} B` }, 1, "the whole\nthing")
+    expect(edit.draft.text).toBe("A the whole\nthing B")
+    expect(edit.draft.pastes).toEqual([])
+    expect(edit.caret).toBe("A the whole\nthing".length)
+  })
+})
+
+describe("expansion", () => {
+  it("puts each paste's full text where its token is, with the typed text between", () => {
+    const a = lines(12)
+    const b = chars(2500)
+    let draft = pasted(a)
+    draft = { ...draft, text: `first: ${draft.text}` }
+    draft = insertPaste(draft, draft.text.length, draft.text.length, b).draft
+    draft = { ...draft, text: `${draft.text}\nthen more` }
+    expect(draft.text).toBe("first: [Pasted text #1 \u00b7 12 lines][Pasted text #2 \u00b7 2,500 chars]\nthen more")
+    expect(expand(draft)).toBe(`first: ${a}${b}\nthen more`)
+  })
+  it("is the text as it is when there are no pastes", () => {
+    expect(expand({ ...blankDraft(), text: "hello" })).toBe("hello")
+  })
+  it("reads the text pasted in for tokens once only: a log holding a token's characters is sent as it is", () => {
+    const first = lines(12)
+    const second = `see [Pasted text #1 \u00b7 12 lines] above ${chars(2500)}`
+    const draft = pasted(first, second)
+    expect(expand(draft)).toBe(first + second)
+  })
+  it("a paste whose token is gone adds nothing", () => {
+    const draft = pasted(chars(2500))
+    expect(expand({ ...draft, text: "no token here" })).toBe("no token here")
+  })
+})

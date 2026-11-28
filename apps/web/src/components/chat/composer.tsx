@@ -1,18 +1,21 @@
 "use client"
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { ArrowUp, Square, Terminal } from "lucide-react"
+import { ArrowUp, ClipboardPaste, Square, Terminal, X } from "lucide-react"
 import type { Capabilities, Live } from "@herdr-web/agents/rows"
+import { MAX_MESSAGE_CHARS } from "@herdr-web/protocol"
+import { PasteSheet } from "@/components/chat/paste-sheet"
 import { Button } from "@/components/ui/button"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { sentence, type ChatActions } from "@/lib/chat/actions"
+import { blankDraft, change, expand, grouped, insertPaste, inlinePaste, isLongPaste, normalizeNewlines, pasteLabel, pastesInOrder, removePaste, savePaste, type Draft, type Edit } from "@/lib/chat/draft"
 import { capitalise, formatTokens, parseSlash } from "@/lib/chat/format"
 import { returnSends, useReturnKey, useTouchDevice } from "@/lib/return-key"
 
-/** Drafts live in memory only, per agent, so moving between panes does not lose what was typed. */
-const drafts = new Map<string, string>()
+/** Drafts live in memory only, per agent, so moving between panes does not lose what was typed or pasted. */
+const drafts = new Map<string, Draft>()
 export const clearDrafts = () => drafts.clear()
 
 const MAX_LINES = 8
@@ -107,13 +110,17 @@ export interface ComposerProps {
 }
 
 export function Composer({ actions, capabilities, live, disabledReason, draftKey, onShowTerminal }: ComposerProps) {
-  const [text, setText] = useState(() => drafts.get(draftKey) ?? "")
+  const [draft, setDraft] = useState<Draft>(() => drafts.get(draftKey) ?? blankDraft())
+  const text = draft.text
+  const [editing, setEditing] = useState<number | null>(null) // the paste open in the sheet
+  const [tooLong, setTooLong] = useState<number | null>(null) // the length of the message that was too long to send
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selectorError, setSelectorError] = useState<string | null>(null)
   const [typed, setTyped] = useState<string | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const sendingRef = useRef(false)
+  const caret = useRef<number | null>(null)
   const [returnKey] = useReturnKey()
   // Whether a plain Return sends; if not, it adds a line and the Send button sends.
   const returnSendsNow = returnSends(returnKey, useTouchDevice())
@@ -123,10 +130,10 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
   const disabled = reason !== null
 
   useEffect(() => {
-    drafts.set(draftKey, text)
-  }, [draftKey, text])
+    drafts.set(draftKey, draft)
+  }, [draftKey, draft])
 
-  // Grows with the text, up to about eight lines.
+  // Grows with the text, up to about eight lines. A caret an edit asked for is set once the new text is in.
   useLayoutEffect(() => {
     const el = area.current
     if (!el) return
@@ -135,12 +142,28 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
     const limit = line * MAX_LINES
     el.style.height = `${Math.min(el.scrollHeight, limit)}px`
     el.style.overflowY = el.scrollHeight > limit ? "auto" : "hidden"
+    const at = caret.current
+    caret.current = null
+    // Only while the box has focus: setting a caret must not bring the phone keyboard up for a tap on a chip.
+    if (at !== null && document.activeElement === el) el.setSelectionRange(at, at)
   }, [text])
 
+  const apply = (edit: Edit) => {
+    caret.current = edit.caret
+    setDraft(edit.draft)
+    setTooLong(null)
+  }
+
   const submit = async () => {
-    const message = text.trim()
+    const message = expand(draft).trim() // every paste in full, where its token is
     if (!message || disabled || sendingRef.current) return
+    if (message.length > MAX_MESSAGE_CHARS) {
+      setError(null)
+      setTooLong(message.length)
+      return
+    }
     sendingRef.current = true
+    setTooLong(null)
     setSending(true)
     setError(null)
     const slash = parseSlash(message)
@@ -148,7 +171,7 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
     setTyped(slash ? message : null)
     try {
       await actions.send(message)
-      setText("")
+      setDraft(blankDraft())
       if (slash?.opensPicker) onShowTerminal()
     } catch (e) {
       setTyped(null)
@@ -174,7 +197,9 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
 
   const models = capabilities.models
   const efforts = capabilities.efforts && capabilities.efforts.list.length > 1 ? capabilities.efforts : null
-  const shownError = error ?? selectorError
+  const shownError = error ?? selectorError ?? (tooLong !== null ? `This message is ${grouped(tooLong)} characters. The most is ${grouped(MAX_MESSAGE_CHARS)}.` : null)
+  const chips = pastesInOrder(draft)
+  const sheetPaste = editing === null ? null : (draft.pastes.find((p) => p.n === editing) ?? null)
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-3" data-testid="composer" data-disabled={disabled}>
       {reason && (
@@ -191,6 +216,21 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
         </div>
       )}
       <InputGroup className="rounded-2xl has-[[data-slot=input-group-control]:focus-visible]:ring-0">
+        {chips.length > 0 && (
+          <InputGroupAddon align="block-start" data-testid="paste-chips" className="max-h-28 flex-wrap justify-start gap-1.5 overflow-y-auto">
+            {chips.map((paste) => (
+              <span key={paste.n} data-testid="paste-chip" data-n={paste.n} className="inline-flex h-9 max-w-full items-center rounded-lg border border-border bg-muted/60 text-xs font-normal text-foreground">
+                <button type="button" data-testid="paste-chip-open" disabled={disabled} className="flex h-full min-w-0 items-center gap-1.5 rounded-l-lg pr-1 pl-2.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none" onClick={() => setEditing(paste.n)}>
+                  <ClipboardPaste className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{pasteLabel(paste)}</span>
+                </button>
+                <button type="button" data-testid="paste-chip-remove" aria-label={`Remove ${pasteLabel(paste)}`} disabled={disabled} className="flex h-full w-9 shrink-0 items-center justify-center rounded-r-lg text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none" onClick={() => apply(removePaste(draft, paste.n))}>
+                  <X className="size-3.5" />
+                </button>
+              </span>
+            ))}
+          </InputGroupAddon>
+        )}
         <InputGroupTextarea
           ref={area}
           data-testid="composer-input"
@@ -202,7 +242,15 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
           placeholder={reason ?? (live.working ? "Steer the agent…" : "Message the agent…")}
           className="min-h-10 resize-none text-[15px] leading-[1.6]"
           onChange={(e) => {
-            setText(e.target.value)
+            const inputType = (e.nativeEvent as InputEvent).inputType
+            apply(change(draft, e.target.value, e.target.selectionStart, inputType))
+            if (typed) setTyped(null)
+          }}
+          onPaste={(e) => {
+            const pasted = normalizeNewlines(e.clipboardData.getData("text/plain"))
+            if (!isLongPaste(pasted)) return // a short paste is typed text, as the browser does it
+            e.preventDefault()
+            apply(insertPaste(draft, e.currentTarget.selectionStart, e.currentTarget.selectionEnd, pasted))
             if (typed) setTyped(null)
           }}
           onKeyDown={(e) => {
@@ -235,6 +283,21 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
           )}
         </InputGroupAddon>
       </InputGroup>
+      {sheetPaste && (
+        <PasteSheet
+          key={sheetPaste.n}
+          paste={sheetPaste}
+          onSave={(edited) => {
+            apply(savePaste(draft, sheetPaste.n, edited))
+            setEditing(null)
+          }}
+          onInline={(edited) => {
+            apply(inlinePaste(draft, sheetPaste.n, edited))
+            setEditing(null)
+          }}
+          onClose={() => setEditing(null)}
+        />
+      )}
       {shownError && (
         <p role="alert" data-testid="composer-error" className="pt-1 text-xs text-destructive">
           {shownError}
