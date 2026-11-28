@@ -114,7 +114,7 @@ A question from `ask_user` is not shown twice: it has its own panel (or, for a p
 
 - The **Send** button sends. So do ⌘+Return and Ctrl+Return, in every mode of the Return key.
 - The **+** button (left of the model picker) attaches images: see [Images](#images).
-- A draft is kept per terminal, long pastes and images included, until the page is reloaded.
+- A draft is kept per terminal, long pastes and images included, and comes back after a reload: see [Drafts](#drafts).
 - While the agent works, a **Stop** button shows, and a message you send waits as pending until the agent takes it.
 - Model and effort pickers switch pi's model and thinking level.
 - A message can be up to 100,000 characters, counted after long pastes are put back in. If it is longer, nothing is sent and a sentence under the box says how long it is.
@@ -139,7 +139,7 @@ Pasting more than 10 lines, or more than 2,000 characters, does not fill the box
 
 - **Tap a chip's label** to open the whole text in a sheet (a panel from the bottom of the screen on a phone, a dialog on a wide screen). **Save** keeps the edit. **Cancel** and Esc close it and drop the edit; a tap outside closes it too, when nothing was edited. **Insert as plain text** puts the text into the box in the token's place, and it is an ordinary typed text from then on. Saving an empty text removes the paste.
 - **The ✕ on a chip** takes the paste out, token and all, in every copy of the token if it was copied into the box more than once. Backspace right after a token (or Delete right before it) takes that one token.
-- **The token stands for the text** only while it is whole in the box. Type inside it and it becomes plain characters. Cut it and paste it back, in the same box, and it is the same paste again. Once the box is empty, and after every send, the pastes are forgotten and the numbering starts again.
+- **The token stands for the text** only while it is whole in the box. Type inside it and it becomes plain characters. Cut it and paste it back, in the same box, and it is the same paste again. Once the box is empty, and after every send, the pastes are forgotten and the numbering starts again. A paste whose token is no longer in the box is not kept across a reload.
 - **When you send,** every token is replaced by its text, in place, and the whole thing goes to pi as one message. What you typed is trimmed at the start and the end of the message; a paste is sent exactly as it was, spaces and blank lines at its edges included. The thread shows what was sent, not the tokens. If the send fails, the draft stays as it was.
 - **Slash commands** are read after the pastes are put back, so a paste that starts with `/compact keep the plan` is the `/compact` command, as if it had been typed.
 
@@ -165,6 +165,17 @@ In the thread a message shows its markers as chips in the run of the text: an im
 
 - **Expiry.** The backend keeps an image for 48 hours by default (`HERDR_WEB_IMAGE_TTL_HOURS`). After that the chip reads "Image #1 · expired", muted, and the viewer says "This image has expired." The page works it out from the time the backend gave with the row, so no new row is needed; a chip that finds the backend answering 404 for its picture goes muted the same way, and so does every other chip of that picture. A draft whose picture has expired is refused at Send ("Image #1 has expired. Remove it and attach it again.") and stays as it was.
 - If the picture fails to load for another reason, the viewer says "This image could not be loaded." and the chip stays as it is.
+
+### Drafts
+
+What is half written in a box is kept in this browser (its local storage, one entry per terminal, under `herdr-web.draft.<the terminal's address>`), so that a reload or a closed tab does not lose it.
+
+- **Saved** about 300 ms after typing stops, and once more when the page is hidden or closed. A draft that is sent, or emptied, is removed. If the browser has no room (or refuses), the draft stays in the page, nothing is said, and a reload will not bring it back.
+- **What is kept:** the text, each long paste whose token is still in the text (with its whole text), each image whose marker is still in the text (its id on the backend, its name and number), the two counters, and when it was saved. The pictures themselves are not kept in the browser: a restored chip loads its thumbnail, and the viewer its picture, from the backend, as a sent message's chips do.
+- **Comes back** whole after a reload: text, paste chips, image chips. Where an image has expired by then ([Expiry](#images)), its chip is muted and reads "Image #1 · expired", and Send refuses with "Image #1 has expired. Remove it and attach it again."; the draft stays as it was. A picture that had not finished uploading when the page went cannot be found again: its marker is taken out of the text, and a sentence says so ("Image #1 didn't finish uploading. Attach it again.").
+- **Dropped when it is not this terminal's:** a terminal that took the address of an earlier one (a restarted core numbers its terminals again) does not get that terminal's draft. A draft not saved for 7 days, and one this version of the page cannot read, are removed when the page loads.
+- **While a send waits for its answer** (normally a few milliseconds) the box takes nothing: it is read-only, and paste, drop, the **+** button and the chips' ✕ do nothing, so that nothing typed in that time is lost or sent with the wrong message. The draft's copy in the browser is out for that time too, so a page reloaded in the middle of a send shows an empty box (the message goes once, if it goes at all). When the send succeeds the draft is gone, wherever you are in the app by then. When it fails the box is editable again with the draft as it was, and it is saved again a moment later.
+- **Not kept:** the sentence under the box (a failed send, an upload that failed or was refused, a message that is too long), and the bytes of a picture that is still uploading. Drafts belong to one browser: another browser or device does not see them, and two tabs of one browser do not follow each other (the last one to save wins).
 
 ### Slash commands
 

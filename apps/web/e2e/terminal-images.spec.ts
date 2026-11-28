@@ -3,7 +3,7 @@ import path from "node:path"
 import { expect, request, test, type Page } from "@playwright/test"
 import { scratchEnv } from "../../../scripts/scratch-env.mjs"
 import { BACKEND_PORT } from "../playwright.config"
-import { PASSPHRASE, startBackend, stopBackend, waitFor } from "./global-setup"
+import { PASSPHRASE, restartBackend } from "./global-setup"
 import { file, gif, pastePicture, png, pngSize } from "./images"
 import { addSpace, hc, liveDir, root } from "./scratch"
 import { StandIn } from "./stand-in"
@@ -247,14 +247,6 @@ test.describe("on a phone", () => {
   })
 })
 
-/** The backend stopped and started again, with `extra` in its environment. The stand-in stays up, with its session: the backend finds it again. */
-async function restartBackend(extra: Record<string, string> = {}) {
-  stopBackend(root())
-  await waitFor("the backend to stop", async () => !(await fetch(`http://127.0.0.1:${BACKEND_PORT}/health`).then((r) => r.ok).catch(() => false)))
-  startBackend(root(), undefined, extra)
-  await waitFor("the backend", async () => (await fetch(`http://127.0.0.1:${BACKEND_PORT}/health`)).ok)
-}
-
 test("after the lifetime the file is gone, the chip says expired and the viewer says so; a draft that still holds the image is refused with its sentence", async ({ page }) => {
   const before = stored()
   const sentBefore = sent().length
@@ -277,7 +269,7 @@ test("after the lifetime the file is gone, the chip says expired and the viewer 
   // Let them grow older than the tiny lifetime the backend is about to start with: it sweeps at start.
   await expect.poll(() => Date.now() - Math.max(...files.map((f) => fs.statSync(f).mtimeMs)), { timeout: 15_000 }).toBeGreaterThan(TINY_LIFETIME_HOURS * 3_600_000 + 500)
   try {
-    await restartBackend({ HERDR_WEB_IMAGE_TTL_HOURS: String(TINY_LIFETIME_HOURS) })
+    await restartBackend(root(), { HERDR_WEB_IMAGE_TTL_HOURS: String(TINY_LIFETIME_HOURS) })
     for (const f of files) expect(fs.existsSync(f)).toBe(false) // gone from the disk
     await expect(input(page)).toBeEnabled({ timeout: 30_000 })
 
@@ -309,6 +301,6 @@ test("after the lifetime the file is gone, the chip says expired and the viewer 
     await expect(page.getByTestId("composer-error")).toHaveCount(0)
     await settled(page)
   } finally {
-    await restartBackend() // the lifetime every other spec expects
+    await restartBackend(root()) // the lifetime every other spec expects
   }
 })

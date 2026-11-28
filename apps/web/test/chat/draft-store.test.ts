@@ -397,12 +397,25 @@ describe("when drafts are written", () => {
     expect(JSON.parse(s.map.get(KEY)!).text).toBe("kept")
   })
 
-  it("a send that failed, and a page that goes before the 300 ms, still writes it", () => {
+  it("a draft a failed send gave back is written after the 300 ms, and not by a page that goes before them: the browser may have cut the send off, and the backend may have the message", () => {
     const { s, saver } = make()
     saver.hold("k", owner)
     saver.release("k", owner, text("kept"))
-    saver.flush()
+    saver.flush() // the page goes
+    expect(s.map.size).toBe(0)
+    vi.advanceTimersByTime(SAVE_AFTER_MS - 1)
+    expect(s.map.size).toBe(0)
+    vi.advanceTimersByTime(1)
     expect(JSON.parse(s.map.get(KEY)!).text).toBe("kept")
+  })
+
+  it("once the person types in the box again it is an ordinary draft, which a page that goes writes", () => {
+    const { s, saver } = make()
+    saver.hold("k", owner)
+    saver.release("k", owner, text("kept"))
+    saver.schedule("k", owner, text("kept and more"))
+    saver.flush()
+    expect(JSON.parse(s.map.get(KEY)!).text).toBe("kept and more")
   })
 
   it("a send that went leaves nothing: its copy is out, and nothing that was waiting is written", () => {

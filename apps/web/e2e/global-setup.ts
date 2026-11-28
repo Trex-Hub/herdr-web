@@ -46,6 +46,14 @@ export function stopBackend(root: string): void {
   }
 }
 
+/** The backend stopped and started again, with `extra` in its environment. A stand-in for pi-live stays up, with its session: the backend finds it again. */
+export async function restartBackend(root: string, extra: Record<string, string> = {}): Promise<void> {
+  stopBackend(root)
+  await waitFor("the backend to stop", async () => !(await fetch(`http://127.0.0.1:${BACKEND_PORT}/health`).then((r) => r.ok).catch(() => false)))
+  startBackend(root, undefined, extra)
+  await waitFor("the backend", async () => (await fetch(`http://127.0.0.1:${BACKEND_PORT}/health`)).ok)
+}
+
 export default async function globalSetup(): Promise<() => Promise<void>> {
   const repo = repoRoot
   if (!fs.existsSync(backendEntry)) throw new Error("Build the backend first: pnpm build")

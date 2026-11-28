@@ -211,7 +211,7 @@ export function wipeDrafts(storage: Store | null): void {
  * copy is taken out, since the message has most likely gone and a draft that comes back invites a second send.
  */
 export class Saver {
-  private waiting = new Map<string, { owner: Owner; draft: Draft; timer: ReturnType<typeof setTimeout> }>()
+  private waiting = new Map<string, { owner: Owner; draft: Draft; timer: ReturnType<typeof setTimeout>; late: boolean }>()
   private held = new Set<string>()
   private listening = false
 
@@ -222,18 +222,18 @@ export class Saver {
   ) {}
 
   /** The draft changed: it is written when typing has stopped for a moment. */
-  schedule(key: string, owner: Owner, draft: Draft): void {
+  schedule(key: string, owner: Owner, draft: Draft, late = false): void {
     if (this.held.has(key)) return
     this.listen()
     const before = this.waiting.get(key)
     if (before) clearTimeout(before.timer)
     const timer = setTimeout(() => this.write(key), this.after)
-    this.waiting.set(key, { owner, draft, timer })
+    this.waiting.set(key, { owner, draft, timer, late })
   }
 
-  /** Everything that is waiting is written now. */
+  /** Everything that is waiting is written now, except a draft a failed send gave back (see `release`). */
   flush(): void {
-    for (const key of [...this.waiting.keys()]) this.write(key)
+    for (const key of [...this.waiting.keys()]) if (!this.waiting.get(key)!.late) this.write(key)
   }
 
   /** A send starts: its copy is taken out and nothing is written until `release` or `clear`. */
@@ -243,10 +243,14 @@ export class Saver {
     removeDraft(this.storage(), owner.address)
   }
 
-  /** The send failed: the draft is as it was, and is written again. */
+  /**
+   * The send failed: the draft is as it was, and is written again after the usual moment, but not by a page that goes before it: when
+   * the browser cuts a send off as the page goes, that failure arrives just before the page is gone, the backend may have taken the
+   * message, and a reload must not bring its text back to be sent twice. Typing in the box again makes it an ordinary draft.
+   */
   release(key: string, owner: Owner, draft: Draft): void {
     this.held.delete(key)
-    this.schedule(key, owner, draft)
+    this.schedule(key, owner, draft, true)
   }
 
   /** The draft is gone for good: no copy is left, and none is waiting. */

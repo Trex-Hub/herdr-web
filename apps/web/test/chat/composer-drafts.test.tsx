@@ -669,13 +669,25 @@ describe("while a send waits for its answer", () => {
       expect(sends[1]!.text).toBe(sends[0]!.text)
     })
 
-    it("is written back to storage, with a page that goes at once", async () => {
-      const { sends, text } = await start()
+    it("is written back to storage 300 ms after, and not by a page that goes before: the browser may have cut the send off as it went", async () => {
+      vi.useFakeTimers()
+      const { sends, text, input } = await start()
       await act(async () => sends[0]!.fail("Cannot reach the backend."))
       window.dispatchEvent(new Event("pagehide"))
+      expect(stored()).toBeNull()
+      advance(SAVE_AFTER_MS)
       expect(stored()!.text).toBe(text)
       expect(stored()!.pastes).toHaveLength(1)
       expect(stored()!.images).toHaveLength(1)
+      expect(input().readOnly).toBe(false)
+    })
+
+    it("and once something is typed in the box, a page that goes writes it at once", async () => {
+      const { sends, text, input } = await start()
+      await act(async () => sends[0]!.fail("Cannot reach the backend."))
+      type(input(), `${text}more`)
+      window.dispatchEvent(new Event("pagehide"))
+      expect(stored()!.text).toBe(`${text}more`)
     })
 
     it("while you were away: the draft is whole when you are back, and says why", async () => {
