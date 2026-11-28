@@ -24,6 +24,13 @@ export const IMAGE_ID = /^[A-Za-z0-9_-]{22}\.(png|jpg|webp|gif)$/
 export const ImageRefSchema = z.object({ n: z.number().int().min(1).max(99), id: z.string().regex(IMAGE_ID), expiresAt: z.number().nullable() })
 export type ImageRef = z.infer<typeof ImageRefSchema>
 
+/**
+ * An image that went to pi inside the message (pi-live 0.3 `content`): `[Image #n]` in the text is the chip for the message's
+ * `index`-th image block, counting from 0. The bridge serves it from the session file; it does not expire.
+ */
+export const InlineImageSchema = z.object({ n: z.number().int().min(1).max(99), index: z.number().int().min(0) })
+export type InlineImage = z.infer<typeof InlineImageSchema>
+
 export const UserRowSchema = z.object({
   kind: z.literal("user"),
   id: z.string(),
@@ -34,6 +41,8 @@ export const UserRowSchema = z.object({
   images: z.number().int().nonnegative(),
   /** The images the user attached by the bridge's upload, in the order their markers are in `text`. Absent when there are none. */
   imageIds: z.array(ImageRefSchema).optional(),
+  /** The images that went inside the message: each `[Image #n]` in `text` is the chip for image block `index`, in the order of the markers. Absent when there are none, or when the markers do not line up with the blocks. */
+  inlineImages: z.array(InlineImageSchema).optional(),
 })
 
 export const AssistantRowSchema = z.object({

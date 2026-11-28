@@ -37,6 +37,11 @@ export function chatPath(name: ChatOperationName): string {
   return CHAT_PREFIX + name;
 }
 
+/** `GET` this for the `index`-th image (from 0) of the user row `row` whose `inlineImages` name it. */
+export function inlineImagePath(terminal: string, row: string, index: number): string {
+  return `${CHAT_PREFIX}${terminal}/rows/${encodeURIComponent(row)}/images/${index}`;
+}
+
 /** The longest message the app may send. */
 export const MAX_MESSAGE_CHARS = 100_000;
 /** The most rows one `older` page may ask for. */

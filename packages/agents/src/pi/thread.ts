@@ -21,7 +21,7 @@ import { approvalOf, approvalRecord, closedBy } from "./approvals.js"
 import { askOf } from "./asks.js"
 import { showImages, type ThreadImages } from "./images.js"
 import { buildRows } from "./rows.js"
-import { SessionLog } from "./session-log.js"
+import { isRecord, SessionLog } from "./session-log.js"
 
 /** Who the thread is about: the terminal it sits in and the session pi said it is running. */
 export interface PiThreadSession {
@@ -80,6 +80,7 @@ export class PiThread implements Thread {
   private rows: Row[] = []
   private rowJson: string[] = []
   private resultEntries: ReturnType<typeof buildRows>["resultEntry"] = new Map()
+  private imageEntries: ReturnType<typeof buildRows>["imageEntry"] = new Map()
   private todos: Todos | null = null
 
   private seq = 1
@@ -147,6 +148,14 @@ export class PiThread implements Thread {
       .map((b: unknown) => (b && typeof b === "object" && (b as { type?: string }).type === "text" ? String((b as { text?: unknown }).text ?? "") : ""))
       .filter((s) => s !== "")
       .join("\n")
+  }
+
+  inlineImage(rowId: string, index: number): string | null {
+    const message = this.imageEntries.get(rowId)?.message as Record<string, unknown> | undefined
+    const content = message?.content
+    if (!Array.isArray(content)) return null
+    const block: unknown = content.filter((b: unknown) => isRecord(b) && b.type === "image")[index]
+    return isRecord(block) && typeof block.data === "string" ? block.data : null
   }
 
   // ---- what pi sends ------------------------------------------------------------------------
@@ -355,6 +364,7 @@ export class PiThread implements Thread {
     this.rows = built.rows
     this.rowJson = built.rows.map(json)
     this.resultEntries = built.resultEntry
+    this.imageEntries = built.imageEntry
     this.todos = built.todos
   }
 

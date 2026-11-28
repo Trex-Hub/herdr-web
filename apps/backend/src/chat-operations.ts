@@ -14,9 +14,10 @@ import type {
   ChatSent,
   ChatStopInput,
   ChatToolResult,
+  ImageType,
 } from "@herdr-web/protocol";
 import type { ChatHub } from "./chat.js";
-import { imagesOffMessage, type ImageStore } from "./images.js";
+import { imagesOffMessage, sniff, type ImageStore } from "./images.js";
 import { base64Length, imagesOf, renumber } from "./inline-images.js";
 import { coreFailure, OperationFailure } from "./operations.js";
 
@@ -163,6 +164,25 @@ export class ChatOperations {
   async result(input: ChatResultInput): Promise<ChatToolResult> {
     const thread = this.thread(input.terminal);
     return { text: await this.act(() => thread.toolResult(input.row)) };
+  }
+
+  /**
+   * One image of a user message that went to pi with its images inside (`inlineImages` of its row), for the GET that serves it: the
+   * bytes of the session file and the type they are by their first bytes, never the type the session file says. Null for anything
+   * that is not there: no thread, no such row, no such image, or bytes that are not one of the four types.
+   */
+  inlineImage(terminal: string, row: string, index: number): { bytes: Buffer; type: ImageType } | null {
+    let thread: Thread;
+    try {
+      thread = this.thread(terminal);
+    } catch {
+      return null;
+    }
+    const data = thread.inlineImage(row, index);
+    if (data === null) return null;
+    const bytes = Buffer.from(data, "base64");
+    const type = sniff(bytes);
+    return type === null || type === "heic" ? null : { bytes, type };
   }
 
   /** An answer to an open prompt. Not checked here: pi-ask-user decides, and an invalid one says why. */

@@ -44,6 +44,11 @@ export interface Thread {
   page(beforeRowId: string, limit?: number): Promise<Page>
   /** The whole result of a tool row, which its row may have cut. */
   toolResult(rowId: string): Promise<string>
+  /**
+   * The `index`-th image (from 0, counting image blocks only) of a user row that went with its images inside the message, as the
+   * base64 the session file holds; null when the row has no such image. The bytes are the session's, not checked here.
+   */
+  inlineImage(rowId: string, index: number): string | null
 
   // Actions. Each resolves when the agent accepted it and rejects with an ActionError otherwise.
   /**

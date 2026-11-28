@@ -19,6 +19,7 @@ import {
   IMAGE_TYPE_MESSAGE,
   IMAGES_PATH,
   isImageType,
+  isLocalTerminal,
   KillInputSchema,
   MAX_IMAGE_BYTES,
   OPERATION_NAMES,
@@ -247,6 +248,22 @@ export function createApp({ session, auth, limiter, origins, chat, images }: App
       },
       (err: NodeJS.ErrnoException) => (err.code === "ENOENT" ? expired() : fail(res, err)),
     );
+  });
+
+  // An image that went to pi inside a message: it lives in the session file, so this does not need the image folder (and does not
+  // expire with it). The type is the one the bytes are, never the one the session file says; whatever is missing is a 404.
+  app.get(`${CHAT_PREFIX}:terminal/rows/:row/images/:index`, requireSignIn, (req, res) => {
+    const terminal = String(req.params["terminal"]);
+    const index = String(req.params["index"]);
+    const image = isLocalTerminal(terminal) && /^(0|[1-9]\d{0,5})$/.test(index) ? chatOperations.inlineImage(terminal, String(req.params["row"]), Number(index)) : null;
+    if (!image) {
+      res.status(404).json({ error: "There is no such image." });
+      return;
+    }
+    res.setHeader("Content-Type", image.type);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+    res.end(image.bytes);
   });
 
   // Malformed JSON and the like: a plain 400, not a stack trace.

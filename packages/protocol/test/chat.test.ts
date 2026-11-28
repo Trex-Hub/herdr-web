@@ -14,7 +14,15 @@ import {
   MAX_MESSAGE_IMAGES,
   MAX_PAGE,
   chatPath,
+  inlineImagePath,
 } from "../src/index.js";
+
+describe("the path of an image inside a message (DEV-47)", () => {
+  it("is under the chat prefix, with the row id made safe for a path", () => {
+    expect(inlineImagePath("t7", "u1", 0)).toBe(`${CHAT_PREFIX}t7/rows/u1/images/0`);
+    expect(inlineImagePath("t7", "a/b c?#", 3)).toBe(`${CHAT_PREFIX}t7/rows/a%2Fb%20c%3F%23/images/3`);
+  });
+});
 
 describe("chat operation inputs", () => {
   it("names seven operations under one prefix", () => {
