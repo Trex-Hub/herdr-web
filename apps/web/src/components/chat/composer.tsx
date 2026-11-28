@@ -9,6 +9,7 @@ import { InputGroup, InputGroupAddon, InputGroupTextarea } from "@/components/ui
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { sentence, type ChatActions } from "@/lib/chat/actions"
 import { capitalise, formatTokens, parseSlash } from "@/lib/chat/format"
+import { returnSends, useReturnKey, useTouchDevice } from "@/lib/return-key"
 
 /** Drafts live in memory only, per agent, so moving between panes does not lose what was typed. */
 const drafts = new Map<string, string>()
@@ -113,6 +114,9 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
   const [typed, setTyped] = useState<string | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const sendingRef = useRef(false)
+  const [returnKey] = useReturnKey()
+  // Whether a plain Return sends; if not, it adds a line and the Send button sends.
+  const returnSendsNow = returnSends(returnKey, useTouchDevice())
 
   // the backend's own words come first (pi-live missing or control off), then the generic one
   const reason = disabledReason ?? capabilities.disabled ?? (capabilities.send ? null : "This agent cannot take messages.")
@@ -192,6 +196,7 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
           data-testid="composer-input"
           aria-label="Message"
           rows={1}
+          enterKeyHint={returnSendsNow ? "send" : "enter"}
           value={text}
           disabled={disabled}
           placeholder={reason ?? (live.working ? "Steer the agent…" : "Message the agent…")}
@@ -201,9 +206,11 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
             if (typed) setTyped(null)
           }}
           onKeyDown={(e) => {
-            if (e.key !== "Enter" || e.shiftKey) return
-            // An input method still composing (Enter picks a candidate) is never a send.
+            if (e.key !== "Enter") return
+            // An input method still composing (Enter picks a candidate) is never a send, whatever the key.
             if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            // Cmd+Enter and Ctrl+Enter send in every mode (an iPad with a hardware keyboard).
+            if (!e.metaKey && !e.ctrlKey && (e.shiftKey || !returnSendsNow)) return // a new line
             e.preventDefault()
             void submit()
           }}

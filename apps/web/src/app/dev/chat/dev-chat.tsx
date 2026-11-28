@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { EMPTY_LIVE, type Row, type ThreadSnapshot } from "@herdr-web/agents/rows"
 import { ChatView } from "@/components/chat/chat-view"
+import { ReturnKeyMenu } from "@/components/shell/return-key-menu"
 import { ThemeToggle } from "@/components/shell/sidebar"
 import { Button } from "@/components/ui/button"
 import type { ChatActions } from "@/lib/chat/actions"
@@ -260,6 +261,7 @@ export function DevChat() {
         )}
         <span className="flex-1" />
         <ThemeToggle />
+        <ReturnKeyMenu />
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         {view === "terminal" ? (

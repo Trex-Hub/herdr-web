@@ -1,12 +1,40 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Composer, clearDrafts, type ComposerProps } from "@/components/chat/composer"
 import type { ChatActions } from "@/lib/chat/actions"
+import { writeReturnKey, type ReturnKey } from "@/lib/return-key"
 import { fakeActions, fullCaps, live, noCaps } from "./helpers"
 
-beforeEach(() => clearDrafts())
+beforeEach(() => {
+  clearDrafts()
+  localStorage.clear()
+  vi.stubGlobal("matchMedia", pointerQuery(false).matchMedia) // a desktop, unless a test says otherwise
+})
+afterEach(() => vi.unstubAllGlobals())
+
+/** A stand-in for the pointer media query: `set` flips it and tells whoever listens. */
+function pointerQuery(coarse: boolean) {
+  const listeners = new Set<() => void>()
+  let matches = coarse
+  const matchMedia = (q: string) => ({
+    media: q,
+    get matches() {
+      return q === "(pointer: coarse)" && matches
+    },
+    addEventListener: (_: string, l: () => void) => listeners.add(l),
+    removeEventListener: (_: string, l: () => void) => listeners.delete(l),
+  })
+  return {
+    matchMedia,
+    set: (value: boolean) => {
+      matches = value
+      listeners.forEach((l) => l())
+    },
+  }
+}
+const touch = (coarse = true) => vi.stubGlobal("matchMedia", pointerQuery(coarse).matchMedia)
 
 function setup(over: Partial<ComposerProps> = {}, actions: Partial<ChatActions> = {}) {
   const a = fakeActions(actions)
@@ -92,6 +120,102 @@ describe("sending", () => {
     setup({ live: live({ working: true }) }, { stop })
     fireEvent.click(screen.getByTestId("stop"))
     expect((await screen.findByTestId("composer-error")).textContent).toBe("Nothing to stop.")
+  })
+})
+
+describe("the Return key (DEV-44)", () => {
+  const keys = { Enter: "{Enter}", "Shift+Enter": "{Shift>}{Enter}{/Shift}", "Cmd+Enter": "{Meta>}{Enter}{/Meta}", "Ctrl+Enter": "{Control>}{Enter}{/Control}" }
+  type Key = keyof typeof keys
+  /** What each key does: send, or add a line. Cmd and Ctrl send in every mode; Shift adds a line in every mode. */
+  const sends = (plain: boolean): Record<Key, boolean> => ({ Enter: plain, "Shift+Enter": false, "Cmd+Enter": true, "Ctrl+Enter": true })
+  const cases: [string, ReturnKey | null, boolean, boolean][] = [
+    ["Automatic on a desktop", null, false, true],
+    ["Automatic on a touch device", null, true, false],
+    ["Automatic, saved, on a touch device", "automatic", true, false],
+    ["Return sends on a desktop", "send", false, true],
+    ["Return sends on a touch device", "send", true, true],
+    ["Return adds a line on a desktop", "newline", false, false],
+    ["Return adds a line on a touch device", "newline", true, false],
+  ]
+
+  for (const [name, mode, coarse, plainSends] of cases) {
+    it(`${name}: Enter ${plainSends ? "sends" : "adds a line"}, Shift+Enter adds a line, Cmd+Enter and Ctrl+Enter send`, async () => {
+      for (const [key, sent] of Object.entries(sends(plainSends)) as [Key, boolean][]) {
+        touch(coarse)
+        if (mode) writeReturnKey(mode)
+        const { a, input, view } = setup({ draftKey: `k-${key}` })
+        await userEvent.type(input(), "one")
+        await userEvent.keyboard(keys[key])
+        if (sent) {
+          await waitFor(() => expect(a.calls["send"], key).toEqual([["one"]]))
+          expect(input().value, key).toBe("")
+        } else {
+          expect(a.calls["send"], key).toBeUndefined()
+          expect(input().value, key).toBe("one\n")
+        }
+        view.unmount()
+      }
+    })
+  }
+
+  it("an input method that is still composing never sends, in any mode and with any send key", () => {
+    const presses = [{ isComposing: true }, { keyCode: 229 }, { isComposing: true, metaKey: true }, { keyCode: 229, ctrlKey: true }]
+    for (const [mode, coarse] of [[null, false], [null, true], ["send", true], ["newline", false]] as [ReturnKey | null, boolean][]) {
+      touch(coarse)
+      if (mode) writeReturnKey(mode)
+      const { a, input, view } = setup()
+      fireEvent.change(input(), { target: { value: "ni hao" } })
+      for (const press of presses) fireEvent.keyDown(input(), { key: "Enter", ...press })
+      expect(a.calls["send"], `${mode} ${coarse}`).toBeUndefined()
+      view.unmount()
+    }
+  })
+
+  it("the phone keyboard's Return is labelled for what it does, and follows a change of mode", () => {
+    const hint = () => screen.getByTestId("composer-input").getAttribute("enterkeyhint")
+    const { view } = setup()
+    expect(hint()).toBe("send") // automatic, desktop
+    view.unmount()
+    touch()
+    const touched = setup()
+    expect(hint()).toBe("enter") // automatic, touch
+    act(() => writeReturnKey("send"))
+    expect(hint()).toBe("send")
+    act(() => writeReturnKey("newline"))
+    expect(hint()).toBe("enter")
+    act(() => writeReturnKey("automatic"))
+    expect(hint()).toBe("enter")
+    touched.view.unmount()
+    writeReturnKey("newline")
+    setup()
+    expect(hint()).toBe("enter") // a desktop set to add a line
+  })
+
+  it("a change of mode takes hold in a composer that is already open, and the Send button sends in every mode", async () => {
+    const { a, input } = setup()
+    act(() => writeReturnKey("newline"))
+    await userEvent.type(input(), "one{Enter}two")
+    expect(input().value).toBe("one\ntwo")
+    expect(a.calls["send"]).toBeUndefined()
+    fireEvent.click(screen.getByTestId("send"))
+    await waitFor(() => expect(a.calls["send"]).toEqual([["one\ntwo"]]))
+  })
+
+  it("a device that turns out to be touch (the pointer changes) adds a line from then on", async () => {
+    const pointer = pointerQuery(false)
+    vi.stubGlobal("matchMedia", pointer.matchMedia)
+    const { a, input } = setup()
+    act(() => pointer.set(true))
+    await userEvent.type(input(), "one{Enter}")
+    expect(input().value).toBe("one\n")
+    expect(a.calls["send"]).toBeUndefined()
+  })
+
+  it("an empty draft sends nothing on Cmd+Enter, and the key does not add a line either", async () => {
+    const { a, input } = setup()
+    await userEvent.type(input(), "{Meta>}{Enter}{/Meta}")
+    expect(a.calls["send"]).toBeUndefined()
+    expect(input().value).toBe("")
   })
 })
 
