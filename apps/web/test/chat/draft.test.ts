@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { blankDraft, change, expand, inlinePaste, insertPaste, isLongPaste, lineCount, normalizeNewlines, pasteLabel, pasteSize, pasteToken, pastesInOrder, removePaste, savePaste, tokenSpans, type Draft } from "@/lib/chat/draft"
+import { blankDraft, change, expand, inlinePaste, insertPaste, isLongPaste, lineCount, normalizeNewlines, outgoing, pasteLabel, pasteSize, pasteToken, pastesInOrder, removePaste, savePaste, tokenSpans, type Draft } from "@/lib/chat/draft"
 
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n")
 const chars = (n: number) => "x".repeat(n)
@@ -251,6 +251,57 @@ describe("the chip's remove button", () => {
     expect(edit.draft.text).toBe("a [Pasted text #2 \u00b7 12 lines] b")
     expect(pastesInOrder(edit.draft).map((p) => p.n)).toEqual([2])
   })
+  describe("a token that is in the text more than once", () => {
+    const log = lines(12)
+    const base = () => {
+      const draft = pasted(log)
+      return { draft, token: draft.text }
+    }
+    it("goes from the text in every copy, and the paste is no longer sent", () => {
+      const { draft, token } = base()
+      const twice = { ...draft, text: `a ${token} b ${token} c` }
+      const edit = removePaste(twice, 1)
+      expect(edit.draft.text).toBe("a  b  c")
+      expect(pastesInOrder(edit.draft)).toEqual([])
+      expect(expand(edit.draft)).toBe("a  b  c")
+      expect(edit.caret).toBe(2) // where the first copy was
+    })
+    it("goes from the text in three copies side by side as well", () => {
+      const { draft, token } = base()
+      const edit = removePaste({ ...draft, text: `${token}${token}${token}!` }, 1)
+      expect(edit.draft.text).toBe("!")
+      expect(expand(edit.draft)).toBe("!")
+    })
+    it("goes in every copy even when taking one out joins the pieces around it into another", () => {
+      const { draft, token } = base()
+      const half = token.slice(0, 10)
+      const edit = removePaste({ ...draft, text: `${half}${token}${token.slice(10)}` }, 1)
+      expect(edit.draft.text).toBe("")
+      expect(edit.draft).toEqual(blankDraft()) // emptied: the draft forgets, as it always does
+    })
+    it("leaves another paste's token, and the typed text, alone", () => {
+      const first = pasted(log)
+      const draft = insertPaste({ ...first, text: `${first.text} x ${first.text}` }, first.text.length * 2 + 3, first.text.length * 2 + 3, chars(2500)).draft
+      const edit = removePaste(draft, 1)
+      expect(edit.draft.text).toBe(" x [Pasted text #2 \u00b7 2,500 chars]")
+      expect(pastesInOrder(edit.draft).map((p) => p.n)).toEqual([2])
+    })
+    it("is still the paste when one copy comes back: the paste is kept until the draft is emptied", () => {
+      const { draft, token } = base()
+      const removed = removePaste({ ...draft, text: `${token} tail ${token}` }, 1).draft
+      expect(removed.text).toBe(" tail ")
+      expect(removed.pastes).toHaveLength(1)
+      const back = change(removed, ` tail ${token}`, removed.text.length + token.length, "insertFromPaste").draft
+      expect(expand(back)).toBe(` tail ${log}`)
+      expect(pastesInOrder(back).map((p) => p.n)).toEqual([1])
+    })
+    it("Save with an empty text takes every copy as well", () => {
+      const { draft, token } = base()
+      const edit = savePaste({ ...draft, text: `a ${token} ${token}` }, 1, "")
+      expect(edit.draft.text).toBe("a  ")
+      expect(pastesInOrder(edit.draft)).toEqual([])
+    })
+  })
 })
 
 describe("the sheet", () => {
@@ -309,5 +360,55 @@ describe("expansion", () => {
   it("a paste whose token is gone adds nothing", () => {
     const draft = pasted(chars(2500))
     expect(expand({ ...draft, text: "no token here" })).toBe("no token here")
+  })
+})
+
+describe("what gets sent", () => {
+  it("is the typed text trimmed at both ends, with each paste byte for byte", () => {
+    const big = `\n${lines(12)}\n\n`
+    const draft = pasted(big)
+    expect(outgoing({ ...draft, text: `  hello ${draft.text}  ` })).toBe(`hello ${big}`)
+    expect(outgoing({ ...draft, text: `\n ${draft.text} \n` })).toBe(big)
+  })
+  it("keeps the whitespace at the start of a paste that starts the message, and at the end of one that ends it", () => {
+    const big = `   ${lines(12)}\n\n\n`
+    expect(outgoing(pasted(big))).toBe(big)
+  })
+  it("trims the typed text next to a paste, and only on the side that is the message's edge", () => {
+    const big = `\n${lines(12)}\n`
+    const draft = pasted(big)
+    expect(outgoing({ ...draft, text: `${draft.text}  x  ` })).toBe(`${big}  x`)
+    expect(outgoing({ ...draft, text: `  x  ${draft.text}` })).toBe(`x  ${big}`)
+  })
+  it("does not touch the whitespace between typed text and a paste, or between two pastes", () => {
+    const [a, b] = [`\n${lines(12).replaceAll("line", "a")}\n`, `\n${lines(12).replaceAll("line", "b")}\n`]
+    const draft = pasted(a, b)
+    const [first, second] = ["[Pasted text #1 \u00b7 13 lines]", "[Pasted text #2 \u00b7 13 lines]"]
+    expect(draft.text).toBe(first! + second!)
+    expect(outgoing({ ...draft, text: `x  ${first} \n ${second}  y` })).toBe(`x  ${a} \n ${b}  y`)
+  })
+  it("is blank when there is nothing but whitespace, whether typed or pasted", () => {
+    expect(outgoing({ ...blankDraft(), text: "  \n " }).trim()).toBe("")
+    expect(outgoing(pasted("\n".repeat(12))).trim()).toBe("")
+    const mixed = pasted(" ".repeat(2500), "\n".repeat(12))
+    expect(outgoing({ ...mixed, text: `  ${mixed.text}  ` }).trim()).toBe("")
+  })
+  it("is what expand gives when the edges of the message are not whitespace", () => {
+    const draft = pasted(lines(12))
+    const text = `see ${draft.text} now`
+    expect(outgoing({ ...draft, text })).toBe(expand({ ...draft, text }))
+    expect(outgoing({ ...blankDraft(), text: "hello" })).toBe("hello")
+    expect(outgoing(blankDraft())).toBe("")
+  })
+  it("reads the text pasted in for tokens once only, as expand does", () => {
+    const first = lines(12)
+    const second = `see [Pasted text #1 \u00b7 12 lines] above ${chars(2500)}`
+    expect(outgoing(pasted(first, second))).toBe(first + second)
+  })
+  it("leaves the draft as it is", () => {
+    const draft = { ...pasted(`\n${lines(12)}\n`), text: "  x [Pasted text #1 \u00b7 12 lines]  " }
+    const before = JSON.stringify(draft)
+    outgoing(draft)
+    expect(JSON.stringify(draft)).toBe(before)
   })
 })

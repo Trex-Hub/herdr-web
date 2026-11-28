@@ -10,7 +10,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { sentence, type ChatActions } from "@/lib/chat/actions"
-import { blankDraft, change, expand, grouped, insertPaste, inlinePaste, isLongPaste, normalizeNewlines, pasteLabel, pastesInOrder, removePaste, savePaste, type Draft, type Edit } from "@/lib/chat/draft"
+import { blankDraft, change, grouped, insertPaste, inlinePaste, isLongPaste, normalizeNewlines, outgoing, pasteLabel, pastesInOrder, removePaste, savePaste, type Draft, type Edit } from "@/lib/chat/draft"
 import { capitalise, formatTokens, parseSlash } from "@/lib/chat/format"
 import { returnSends, useReturnKey, useTouchDevice } from "@/lib/return-key"
 
@@ -155,8 +155,8 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
   }
 
   const submit = async () => {
-    const message = expand(draft).trim() // every paste in full, where its token is
-    if (!message || disabled || sendingRef.current) return
+    const message = outgoing(draft) // every paste in full, where its token is; only typed text is trimmed
+    if (message.trim() === "" || disabled || sendingRef.current) return
     if (message.length > MAX_MESSAGE_CHARS) {
       setError(null)
       setTooLong(message.length)

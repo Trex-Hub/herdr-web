@@ -116,10 +116,19 @@ export function change(draft: Draft, text: string, caret: number, inputType?: st
   return { draft: settle({ ...draft, text }), caret }
 }
 
-/** The chip's remove button: the token goes, and the paste with it (it comes back if the token does). */
+/**
+ * The chip's remove button: every copy of the token goes from the text, not only the first (the next copy
+ * would be the token, and the paste would still be sent). The paste is kept, and comes back if its token does.
+ */
 export function removePaste(draft: Draft, n: number): Edit {
+  const paste = draft.pastes.find((p) => p.n === n)
   const span = tokenSpans(draft).find((s) => s.n === n)
-  return span ? cut(draft, span) : { draft, caret: draft.text.length }
+  if (!paste || !span) return { draft, caret: draft.text.length }
+  const token = pasteToken(paste)
+  let text = draft.text
+  // Again while a copy is left: taking one out can join the pieces on either side into another.
+  while (text.includes(token)) text = text.split(token).join("")
+  return { draft: settle({ ...draft, text }), caret: span.start }
 }
 
 /** The sheet's Save: the paste's text is replaced and the token's label with it. Saving nothing removes the paste. */
@@ -145,13 +154,38 @@ export function inlinePaste(draft: Draft, n: number, text: string): Edit {
   return { draft: settle({ ...draft, text: next }), caret: span.start + plain.length }
 }
 
-/** What gets sent: every token replaced, in place, by its paste's full text. Text pasted in is never read for tokens again. */
-export function expand(draft: Draft): string {
-  let out = ""
+/** The draft as typed text and pastes, in order: a paste stands where its token is. Nothing empty is in it. */
+function parts(draft: Draft): { text: string; paste: boolean }[] {
+  const out: { text: string; paste: boolean }[] = []
+  const typed = (text: string) => {
+    if (text !== "") out.push({ text, paste: false })
+  }
   let at = 0
   for (const span of tokenSpans(draft)) {
-    out += draft.text.slice(at, span.start) + draft.pastes.find((p) => p.n === span.n)!.text
+    typed(draft.text.slice(at, span.start))
+    out.push({ text: draft.pastes.find((p) => p.n === span.n)!.text, paste: true })
     at = span.end
   }
-  return out + draft.text.slice(at)
+  typed(draft.text.slice(at))
+  return out
+}
+
+/** Every token replaced, in place, by its paste's full text. Text pasted in is never read for tokens again. */
+export function expand(draft: Draft): string {
+  return parts(draft)
+    .map((p) => p.text)
+    .join("")
+}
+
+/**
+ * What gets sent: `expand`, with the typed text trimmed at the start and the end of the message and each
+ * paste sent byte for byte, its own edge whitespace included. Blank (`trim() === ""`) when there is nothing to send.
+ */
+export function outgoing(draft: Draft): string {
+  const all = parts(draft)
+  const first = all[0]
+  if (first && !first.paste) first.text = first.text.trimStart()
+  const last = all[all.length - 1]
+  if (last && !last.paste) last.text = last.text.trimEnd()
+  return all.map((p) => p.text).join("")
 }

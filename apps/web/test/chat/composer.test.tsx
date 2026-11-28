@@ -585,6 +585,24 @@ describe("long pastes (DEV-44)", () => {
     })
   })
 
+  describe("a token that is in the text twice", () => {
+    const token = "[Pasted text #1 \u00b7 11 lines]"
+    it("is taken out in both copies by the chip's remove button, and the paste is not sent", async () => {
+      const { a, input } = setup()
+      await paste(input(), lines(11))
+      await userEvent.type(input(), " and ")
+      await userEvent.paste(token)
+      expect(input().value).toBe(`${token} and ${token}`)
+      expect(chipLabels()).toEqual(["Pasted text #1 \u00b7 11 lines"])
+      fireEvent.click(screen.getByTestId("paste-chip-remove"))
+      expect(input().value).toBe(" and ")
+      expect(screen.queryByTestId("paste-chip")).toBeNull()
+      await userEvent.type(input(), "done")
+      fireEvent.click(screen.getByTestId("send"))
+      await waitFor(() => expect(a.calls["send"]).toEqual([["and done"]]))
+    })
+  })
+
   describe("a paste is not forgotten until the draft is emptied", () => {
     const token = "[Pasted text #1 \u00b7 11 lines]"
     it("a token cut with the keyboard and pasted back (moving it) is the same paste: its chip comes back and it is sent in full", async () => {
@@ -794,6 +812,41 @@ describe("long pastes (DEV-44)", () => {
       expect(a.calls["send"]).toEqual([[`Look at ${first} and then at ${second} please`]])
       await waitFor(() => expect(input().value).toBe(""))
       expect(screen.queryByTestId("paste-chip")).toBeNull()
+    })
+    it("sends a paste at the start or the end of the message byte for byte, and trims only what was typed", async () => {
+      const { a, input } = setup()
+      const head = `  \n${lines(11, "head")}\n`
+      const tail = `\n${lines(11, "tail")}\n\n  `
+      await paste(input(), head)
+      await userEvent.type(input(), "  between  ")
+      await paste(input(), tail)
+      await userEvent.type(input(), "  ")
+      fireEvent.click(screen.getByTestId("send"))
+      await waitFor(() => expect(a.calls["send"]).toEqual([[`${head}  between  ${tail}`]]))
+    })
+    it("trims the typed text before and after a paste", async () => {
+      const { a, input } = setup()
+      await userEvent.type(input(), "  look  ")
+      await paste(input(), lines(11))
+      await userEvent.type(input(), "  please  ")
+      fireEvent.click(screen.getByTestId("send"))
+      await waitFor(() => expect(a.calls["send"]).toEqual([[`look  ${lines(11)}  please`]]))
+    })
+    it("sends a paste of its own edge whitespace only when something else is in the message", async () => {
+      const { a, input } = setup()
+      await paste(input(), "\n".repeat(12))
+      await userEvent.type(input(), "x")
+      fireEvent.click(screen.getByTestId("send"))
+      await waitFor(() => expect(a.calls["send"]).toEqual([[`${"\n".repeat(12)}x`]]))
+    })
+    it("sends a paste of nothing but spaces, in a message of nothing else, as nothing", async () => {
+      const { a, input } = setup()
+      await paste(input(), " ".repeat(2500))
+      await userEvent.type(input(), "  ")
+      fireEvent.click(screen.getByTestId("send"))
+      await userEvent.keyboard("{Enter}")
+      expect(a.calls["send"]).toBeUndefined()
+      expect(chipLabels()).toEqual(["Pasted text #1 \u00b7 2,500 chars"])
     })
     it("sends on Enter as well, and a pasted text that holds a token's characters goes as it is", async () => {
       const { a, input } = setup()

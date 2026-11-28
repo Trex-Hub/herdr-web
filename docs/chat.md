@@ -137,9 +137,9 @@ What Return does is a setting of this browser: the Return key menu (the corner-a
 Pasting more than 10 lines, or more than 2,000 characters, does not fill the box. The box gets a token such as `[Pasted text #1 · 42 lines]` (or `· 3,412 chars`), and a chip with the same label shows above the box. Typing and shorter pastes work as they always did. Several pastes are numbered 1, 2, 3 in the order they were made; the chips follow the order of the tokens in the text.
 
 - **Tap a chip's label** to open the whole text in a sheet (a panel from the bottom of the screen on a phone, a dialog on a wide screen). **Save** keeps the edit. **Cancel** and Esc close it and drop the edit; a tap outside closes it too, when nothing was edited. **Insert as plain text** puts the text into the box in the token's place, and it is an ordinary typed text from then on. Saving an empty text removes the paste.
-- **The ✕ on a chip** takes the paste out, token and all. Backspace right after a token (or Delete right before it) does the same.
+- **The ✕ on a chip** takes the paste out, token and all, in every copy of the token if it was copied into the box more than once. Backspace right after a token (or Delete right before it) takes that one token.
 - **The token stands for the text** only while it is whole in the box. Type inside it and it becomes plain characters. Cut it and paste it back, in the same box, and it is the same paste again. Once the box is empty, and after every send, the pastes are forgotten and the numbering starts again.
-- **When you send,** every token is replaced by its text, in place, and the whole thing goes to pi as one message. The thread shows what was sent, not the tokens. If the send fails, the draft stays as it was.
+- **When you send,** every token is replaced by its text, in place, and the whole thing goes to pi as one message. What you typed is trimmed at the start and the end of the message; a paste is sent exactly as it was, spaces and blank lines at its edges included. The thread shows what was sent, not the tokens. If the send fails, the draft stays as it was.
 - **Slash commands** are read after the pastes are put back, so a paste that starts with `/compact keep the plan` is the `/compact` command, as if it had been typed.
 
 ### Slash commands
