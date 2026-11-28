@@ -173,8 +173,8 @@ importers:
         specifier: github:Trex-Hub/pi-ask-user#2a1c80d
         version: https://codeload.github.com/Trex-Hub/pi-ask-user/tar.gz/2a1c80d5eb2755b6592d3b2e8b731b2f0c26beda
       pi-live:
-        specifier: github:Trex-Hub/pi-live#62871ee
-        version: '@dev8-npm/pi-live@https://codeload.github.com/Trex-Hub/pi-live/tar.gz/62871ee1eed608b9272b8906b727fe37df5720fa'
+        specifier: github:Trex-Hub/pi-live#ac0140acd6bcd667cfab70ed6534ac53c42cee92
+        version: '@dev8-npm/pi-live@https://codeload.github.com/Trex-Hub/pi-live/tar.gz/ac0140acd6bcd667cfab70ed6534ac53c42cee92'
       turbo:
         specifier: ^2.5.0
         version: 2.11.11
@@ -592,6 +592,12 @@ packages:
   '@dev8-npm/pi-live@https://codeload.github.com/Trex-Hub/pi-live/tar.gz/62871ee1eed608b9272b8906b727fe37df5720fa':
     resolution: {gitHosted: true, integrity: sha512-yBLjo77+0G3yBGp82yvT5+mi/8rkoB3aDDabdR+9gQWe5EvNuBpl5vAvGWUb0+e+3JoV36emO9M6esaCkqVHTg==, tarball: https://codeload.github.com/Trex-Hub/pi-live/tar.gz/62871ee1eed608b9272b8906b727fe37df5720fa}
     version: 0.2.0
+    peerDependencies:
+      '@earendil-works/pi-coding-agent': '>=0.74.0'
+
+  '@dev8-npm/pi-live@https://codeload.github.com/Trex-Hub/pi-live/tar.gz/ac0140acd6bcd667cfab70ed6534ac53c42cee92':
+    resolution: {gitHosted: true, integrity: sha512-UwxeBi64lZ4hh0AIl3nz8VlVS8NNRVzCYoSp8BQCC111FSNVKa4/wPlAkQVjx3vzMlk6sSI1OUNzL5e351lo/Q==, tarball: https://codeload.github.com/Trex-Hub/pi-live/tar.gz/ac0140acd6bcd667cfab70ed6534ac53c42cee92}
+    version: 0.3.0
     peerDependencies:
       '@earendil-works/pi-coding-agent': '>=0.74.0'
 
@@ -3572,6 +3578,8 @@ snapshots:
       '@types/react': 19.3.0
 
   '@dev8-npm/pi-live@https://codeload.github.com/Trex-Hub/pi-live/tar.gz/62871ee1eed608b9272b8906b727fe37df5720fa': {}
+
+  '@dev8-npm/pi-live@https://codeload.github.com/Trex-Hub/pi-live/tar.gz/ac0140acd6bcd667cfab70ed6534ac53c42cee92': {}
 
   '@dotenvx/dotenvx@1.75.1':
     dependencies:

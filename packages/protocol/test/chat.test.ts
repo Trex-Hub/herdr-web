@@ -11,9 +11,18 @@ import {
   ChatSendInputSchema,
   ChatStopInputSchema,
   MAX_MESSAGE_CHARS,
+  MAX_MESSAGE_IMAGES,
   MAX_PAGE,
   chatPath,
+  inlineImagePath,
 } from "../src/index.js";
+
+describe("the path of an image inside a message (DEV-47)", () => {
+  it("is under the chat prefix, with the row id made safe for a path", () => {
+    expect(inlineImagePath("t7", "u1", 0)).toBe(`${CHAT_PREFIX}t7/rows/u1/images/0`);
+    expect(inlineImagePath("t7", "a/b c?#", 3)).toBe(`${CHAT_PREFIX}t7/rows/a%2Fb%20c%3F%23/images/3`);
+  });
+});
 
 describe("chat operation inputs", () => {
   it("names seven operations under one prefix", () => {
@@ -63,5 +72,43 @@ describe("the answer result", () => {
 
   it.each([{ status: "invalid" }, { status: "maybe" }, {}])("refuses %j", (result) => {
     expect(ChatAnswerResultSchema.safeParse(result).success).toBe(false);
+  });
+});
+
+describe("send with images (DEV-45)", () => {
+  const id = (c: string, ext = "png") => `${c.repeat(22)}.${ext}`;
+  const send = (images: unknown) => ChatSendInputSchema.safeParse({ terminal: "t7", text: "[Image #1]", images });
+
+  it("takes no images, an empty list, and up to 5 with numbers from 1 to 99, each once", () => {
+    expect(MAX_MESSAGE_IMAGES).toBe(5);
+    expect(ChatSendInputSchema.safeParse({ terminal: "t7", text: "hello" }).success).toBe(true);
+    expect(send([]).success).toBe(true);
+    expect(send([{ n: 1, id: id("A") }]).success).toBe(true);
+    expect(send([{ n: 99, id: id("A", "webp") }, { n: 7, id: id("B", "jpg") }, { n: 2, id: id("C", "gif") }, { n: 3, id: id("D") }, { n: 4, id: id("E") }]).success).toBe(true);
+  });
+
+  it("takes one file under two numbers", () => {
+    expect(send([{ n: 1, id: id("A") }, { n: 2, id: id("A") }]).success).toBe(true);
+  });
+
+  it.each([
+    ["6 images", [1, 2, 3, 4, 5, 6].map((n) => ({ n, id: id("A") }))],
+    ["a number used twice", [{ n: 1, id: id("A") }, { n: 1, id: id("B") }]],
+    ["number 0", [{ n: 0, id: id("A") }]],
+    ["number 100", [{ n: 100, id: id("A") }]],
+    ["a fractional number", [{ n: 1.5, id: id("A") }]],
+    ["a number that is text", [{ n: "1", id: id("A") }]],
+    ["no number", [{ id: id("A") }]],
+    ["no id", [{ n: 1 }]],
+    ["an id that is a path", [{ n: 1, id: `/tmp/herdr-web-images-501/${id("A")}` }]],
+    ["an id with a ..", [{ n: 1, id: `../${id("A")}` }]],
+    ["an id of 21 characters", [{ n: 1, id: `${"A".repeat(21)}.png` }]],
+    ["an id with another extension", [{ n: 1, id: id("A", "heic") }]],
+    ["an id with a line after it", [{ n: 1, id: `${id("A")}\n` }]],
+    ["an extra field on an image", [{ n: 1, id: id("A"), path: "/etc/passwd" }]],
+    ["images that are not a list", { n: 1, id: id("A") }],
+    ["images that are null", null],
+  ])("refuses %s", (_name, images) => {
+    expect(send(images).success).toBe(false);
   });
 });

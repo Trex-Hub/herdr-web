@@ -7,6 +7,16 @@ export class ActionError extends Error {
   override name = "ActionError"
 }
 
+/** A message that would not fit in one line to the agent. A subclass, so a caller that has a shorter way can take it. */
+export class LineTooLong extends ActionError {
+  override name = "LineTooLong"
+}
+
+/** A piece of a message that carries images: text, or an image as base64 (no `data:` prefix) with its type. It is pi-live's `content` block, as it is. */
+export type SendBlock =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp" }
+
 export interface Page {
   /** Oldest first, ending just before the row asked about. */
   rows: Row[]
@@ -34,10 +44,22 @@ export interface Thread {
   page(beforeRowId: string, limit?: number): Promise<Page>
   /** The whole result of a tool row, which its row may have cut. */
   toolResult(rowId: string): Promise<string>
+  /**
+   * The `index`-th image (from 0, counting image blocks only) of a user row that went with its images inside the message, as the
+   * base64 the session file holds; null when the row has no such image. The bytes are the session's, not checked here.
+   */
+  inlineImage(rowId: string, index: number): string | null
 
   // Actions. Each resolves when the agent accepted it and rejects with an ActionError otherwise.
-  /** Send a message; while the agent works it is queued as a steer. A leading "/" is not special here: route those yourself. */
-  send(text: string): Promise<void>
+  /**
+   * Send a message; while the agent works it is queued as a steer. A leading "/" is not special here: route those yourself.
+   * With `blocks` (the same message as text and images), the images go in the message itself when the agent can take them
+   * (`canSendImages()`) and the whole message fits in one line; otherwise `text` goes, which must carry the images as file
+   * paths. Nothing is refused for being long: the paths are the way out.
+   */
+  send(text: string, blocks?: SendBlock[]): Promise<void>
+  /** Whether `send(text, blocks)` would put the images in the message right now (not counting how long it is). */
+  canSendImages(): boolean
   stop(): Promise<void>
   /** `provider/id`, one of `capabilities.models.list`. */
   setModel(id: string): Promise<void>

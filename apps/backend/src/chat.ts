@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { connectPiLive, type PiLiveConnection, type PiLiveEnd, type PiLiveOptions, type PiThread, type Thread, type ThreadChange, type ThreadSnapshot } from "@herdr-web/agents";
+import { connectPiLive, type PiLiveConnection, type PiLiveEnd, type PiLiveOptions, type PiThread, type Thread, type ThreadChange, type ThreadImages, type ThreadSnapshot } from "@herdr-web/agents";
 import { isLocalTerminal } from "@herdr-web/protocol";
 import type { CoreSession } from "@herdr-web/core-client";
 import { readPiSessions, type PiSession } from "./pi-sessions.js";
@@ -26,6 +26,8 @@ export interface ChatHubOptions {
   followMs?: number;
   /** Whether a process is there. Default: signal 0 (a process of another user counts as there). */
   alive?: (pid: number) => boolean;
+  /** Where uploaded images are kept, so a thread can show the paths in a message as the images they are. Absent: texts are shown as they are. */
+  images?: ThreadImages;
   /** Passed to each pi-live connection (timeouts and limits; tests make them short). */
   connection?: Partial<Pick<PiLiveOptions, "welcomeTimeoutMs" | "maxLineBytes" | "thread">>;
 }
@@ -109,7 +111,8 @@ export class ChatHub {
     });
   }
 
-  private log(line: string): void {
+  /** One line for the bridge's log. */
+  log(line: string): void {
     this.options.log?.(line);
   }
 
@@ -287,6 +290,7 @@ export class ChatHub {
       terminalId: s.terminal,
       log: (line) => this.log(`chat: ${s.file}: ${line}`),
       ...this.options.connection,
+      ...(this.options.images !== undefined && { thread: { ...this.options.connection?.thread, images: this.options.images } }),
     });
     let ready;
     try {

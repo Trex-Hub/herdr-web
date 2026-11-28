@@ -14,13 +14,35 @@ export const DETAILS_CUT = 16_000
 
 const At = z.number().nullable()
 
+/** An uploaded image's name: 16 random bytes in base64url, then the extension of its type. The only names the bridge reads or serves. */
+export const IMAGE_ID = /^[A-Za-z0-9_-]{22}\.(png|jpg|webp|gif)$/
+
+/**
+ * An image the user attached: `[Image #n]` in the text stands for the file `id` in the bridge's image folder, which the bridge
+ * deletes at `expiresAt` (ms since epoch). Null: the file is gone already.
+ */
+export const ImageRefSchema = z.object({ n: z.number().int().min(1).max(99), id: z.string().regex(IMAGE_ID), expiresAt: z.number().nullable() })
+export type ImageRef = z.infer<typeof ImageRefSchema>
+
+/**
+ * An image that went to pi inside the message (pi-live 0.3 `content`): `[Image #n]` in the text is the chip for the message's
+ * `index`-th image block, counting from 0. The bridge serves it from the session file; it does not expire.
+ */
+export const InlineImageSchema = z.object({ n: z.number().int().min(1).max(99), index: z.number().int().min(0) })
+export type InlineImage = z.infer<typeof InlineImageSchema>
+
 export const UserRowSchema = z.object({
   kind: z.literal("user"),
   id: z.string(),
   at: At,
+  /** The message as the user wrote it: an attached image is `[Image #n]` (see `imageIds`), not the path the agent was given. */
   text: z.string(),
   /** Images attached to the message; their data is not carried. */
   images: z.number().int().nonnegative(),
+  /** The images the user attached by the bridge's upload, in the order their markers are in `text`. Absent when there are none. */
+  imageIds: z.array(ImageRefSchema).optional(),
+  /** The images that went inside the message: each `[Image #n]` in `text` is the chip for image block `index`, in the order of the markers. Absent when there are none, or when the markers do not line up with the blocks. */
+  inlineImages: z.array(InlineImageSchema).optional(),
 })
 
 export const AssistantRowSchema = z.object({
@@ -220,6 +242,8 @@ export const PendingMessageSchema = z.object({
   text: z.string(),
   /** `steer`: taken after the current tool or turn. `followUp`: taken when the agent is done. */
   mode: z.enum(["steer", "followUp"]),
+  /** As on a user row. Absent when there are none. */
+  imageIds: z.array(ImageRefSchema).optional(),
 })
 export type PendingMessage = z.infer<typeof PendingMessageSchema>
 
@@ -251,6 +275,8 @@ export const ModelOptionSchema = z.object({
   id: z.string(),
   name: z.string(),
   reasoning: z.boolean(),
+  /** Whether the model reads images: false when it takes text only, null when this agent does not say (an older pi-live). */
+  images: z.boolean().nullable().default(null),
 })
 export type ModelOption = z.infer<typeof ModelOptionSchema>
 

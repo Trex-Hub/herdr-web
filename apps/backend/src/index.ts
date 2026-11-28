@@ -2,6 +2,7 @@ import { CoreSession } from "@herdr-web/core-client";
 import { AppSharedFile } from "./app-shared.js";
 import { ChatHub } from "./chat.js";
 import { ConfigError, HOST, loadConfig, type Config } from "./config.js";
+import { HOUR_MS, ImageStore } from "./images.js";
 import { piLiveDir } from "./pi-live-dir.js";
 import { createBridge } from "./server.js";
 
@@ -19,8 +20,13 @@ const session = new CoreSession({
 });
 session.start();
 
+// Uploaded images: a folder checked now, swept of what is past its lifetime now and every ten minutes.
+const images = ImageStore.open({ dir: config.imageDir, ttlMs: config.imageTtlHours * HOUR_MS, log: (line) => console.log(line) });
+images.start();
+
 const liveDir = piLiveDir();
-const chat = new ChatHub({ session, liveDir, log: (line) => console.log(line) });
+// With images on, a chat shows the paths written into a message as the images they are.
+const chat = new ChatHub({ session, liveDir, log: (line) => console.log(line), ...(images.offReason === null && { images }) });
 await chat.start();
 console.log(`chat: watching ${liveDir} for pi-live sessions`);
 
@@ -28,13 +34,14 @@ console.log(`chat: watching ${liveDir} for pi-live sessions`);
 const appShared = new AppSharedFile({ path: config.appSharedPath });
 appShared.start();
 
-const bridge = createBridge({ session, passphrase: config.passphrase, origins: config.origins, buildId: config.buildId, chat, appShared });
+const bridge = createBridge({ session, passphrase: config.passphrase, origins: config.origins, buildId: config.buildId, chat, appShared, images });
 // The signal handlers come before the line that says the bridge is up: whoever waits for that line may signal at once.
 let shuttingDown = false;
 async function shutdown(): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   await bridge.close();
+  images.stop();
   appShared.stop();
   await session.stop();
   process.exit(0);

@@ -7,7 +7,7 @@ The sidebar lists spaces by machine, plus the agents. The main area shows the se
 - A machine whose layout cannot be read lists its live terminals flat.
 - A live terminal labelled `herdr.space=<space id>` that sits in no pane shows as an extra tab of that space.
 - A pane whose terminal is not live is hidden.
-- The selected space, tab and pane, whether the sidebar is collapsed, and the theme are kept in the browser.
+- The selected space, tab and pane, whether the sidebar is collapsed, the theme, and the [Return key setting](chat.md#the-return-key) are kept in the browser.
 
 ## Operations
 

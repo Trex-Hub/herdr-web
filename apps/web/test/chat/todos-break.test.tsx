@@ -135,7 +135,7 @@ describe("what the card remembers", () => {
 
   it("a collapsed card, its list dropped and a new one written, opens again (not remembered across the drop)", () => {
     const store = new ThreadStore(snapshot([user("u1")], { todos: list(t(1, "in_progress")) }))
-    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />)
+    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />)
     fireEvent.click(screen.getByTestId("todos-toggle"))
     act(() => void feeder(store)({ todos: null }))
     act(() => void feeder(store)({ todos: list(t(1, "in_progress")) }))
@@ -145,9 +145,9 @@ describe("what the card remembers", () => {
 
   it("another thread (a new draftKey) starts open", () => {
     const store = new ThreadStore(snapshot([user("u1")], { todos: list(t(1, "in_progress")) }))
-    const { rerender } = render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />)
+    const { rerender } = render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />)
     fireEvent.click(screen.getByTestId("todos-toggle"))
-    rerender(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t2" onShowTerminal={() => {}} />)
+    rerender(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t2" created={1} onShowTerminal={() => {}} />)
     expect(screen.getByTestId("todos-toggle").getAttribute("aria-expanded")).toBe("true")
   })
 })
@@ -226,7 +226,7 @@ describe("the store", () => {
 describe("beside the ask panel", () => {
   it("the card, the ask panel and the composer are all there; the card first", () => {
     const store = new ThreadStore(snapshot([user("u1")], { todos: list(t(1, "in_progress")), live: live({ working: true, asks: [questionAsk("p1")] }) }))
-    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />)
+    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />)
     const card = screen.getByTestId("todos")
     const ask = screen.getByTestId("ask-panel")
     expect(card.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -235,7 +235,7 @@ describe("beside the ask panel", () => {
 
   it("the card folds to its header while a question is open and opens again when it is answered; a fold the user made stays", () => {
     const store = new ThreadStore(snapshot([user("u1")], { todos: list(t(1, "in_progress"), t(2, "pending")), live: live({ working: true, asks: [questionAsk("p1")] }) }))
-    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />)
+    render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />)
     expect(screen.getByTestId("todos-toggle").getAttribute("aria-expanded")).toBe("false")
     expect(screen.queryAllByTestId("todo-task")).toHaveLength(0)
     act(() => void feeder(store)({ live: live({ working: true, asks: [] }) }))

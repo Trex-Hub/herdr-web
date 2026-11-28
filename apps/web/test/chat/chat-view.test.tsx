@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-import { act, render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ChatView } from "@/components/chat/chat-view"
+import { clearDrafts } from "@/components/chat/composer"
 import { WINDOW } from "@/components/chat/thread-view"
 import { assistant, fakeActions, feeder, identity, live, manualStore, snapshot, thinking, tool, user } from "./helpers"
 import { ThreadStore } from "@/lib/chat/thread-store"
 
 const mount = (store: ThreadStore, actions = fakeActions(), disabledReason: string | null = null) =>
-  render(<ChatView store={store} actions={actions} disabledReason={disabledReason} draftKey="t1" onShowTerminal={() => {}} />)
+  render(<ChatView store={store} actions={actions} disabledReason={disabledReason} draftKey="t1" created={1} onShowTerminal={() => {}} />)
 
 describe("empty thread", () => {
   it("shows the agent's name and folder, and the composer", () => {
@@ -245,5 +246,57 @@ describe("a long thread: the page holds a window of it", () => {
     mount(new ThreadStore(snapshot(long(WINDOW))))
     expect(screen.getByText("answer 0")).toBeTruthy()
     expect(screen.queryByTestId("older")).toBeNull()
+  })
+})
+
+describe("a file dropped on the page (DEV-45)", () => {
+  beforeEach(() => clearDrafts()) // the draft of "t1" is kept for the whole page
+  const files = (type = "Files") => ({ dataTransfer: { types: [type], files: [new File(["x"], "a.png", { type: "image/png" })], dropEffect: "" } })
+  const box = () => screen.getByTestId("composer-input").closest("[data-slot=input-group]") as HTMLElement
+
+  it("is kept from opening in place of the app anywhere on the chat page: only the default is stopped, nothing is attached, no drop state shows", () => {
+    mount(new ThreadStore(snapshot([user("u1", "hello"), assistant("a1", "hi")])))
+    for (const target of [screen.getByTestId("row-user"), screen.getByTestId("chat"), document.body]) {
+      const over = files()
+      expect(fireEvent.dragOver(target, over)).toBe(false) // false: the event was cancelled
+      expect(over.dataTransfer.dropEffect).toBe("none")
+      const drop = files()
+      expect(fireEvent.drop(target, drop)).toBe(false)
+    }
+    expect(screen.queryAllByTestId("image-chip")).toHaveLength(0)
+    expect(screen.queryByTestId("drop-overlay")).toBeNull()
+    expect((screen.getByTestId("composer-input") as HTMLTextAreaElement).value).toBe("")
+  })
+
+  it("leaves the composer's box to say what it takes: copy, and a file dropped there is attached", async () => {
+    mount(new ThreadStore(snapshot([user("u1", "hello")])))
+    const over = files()
+    fireEvent.dragEnter(box(), over)
+    expect(fireEvent.dragOver(box(), over)).toBe(false)
+    expect(over.dataTransfer.dropEffect).toBe("copy")
+    expect(screen.getByTestId("drop-overlay")).toBeTruthy()
+    fireEvent.drop(box(), files())
+    await waitFor(() => expect(screen.getAllByTestId("image-chip")).toHaveLength(1))
+  })
+
+  it("is the same when the composer is off: the box says no, and the page still does not open the file", () => {
+    mount(new ThreadStore(snapshot([user("u1", "hello")])), fakeActions(), "Disconnected.")
+    const over = files()
+    expect(fireEvent.dragOver(box(), over)).toBe(false)
+    expect(over.dataTransfer.dropEffect).toBe("none")
+    expect(fireEvent.drop(screen.getByTestId("row-user"), files())).toBe(false)
+    expect(screen.queryAllByTestId("image-chip")).toHaveLength(0)
+  })
+
+  it("leaves a drag of anything but files alone (selected text, a link): the browser's own", () => {
+    mount(new ThreadStore(snapshot([user("u1", "hello")])))
+    expect(fireEvent.dragOver(screen.getByTestId("row-user"), files("text/plain"))).toBe(true)
+    expect(fireEvent.drop(screen.getByTestId("row-user"), files("text/uri-list"))).toBe(true)
+  })
+
+  it("stops keeping files out when the chat is gone: the page is the browser's again", () => {
+    const view = mount(new ThreadStore(snapshot([user("u1", "hello")])))
+    view.unmount()
+    expect(fireEvent.drop(document.body, files())).toBe(true)
   })
 })

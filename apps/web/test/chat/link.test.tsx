@@ -202,7 +202,7 @@ describe("link_compact", () => {
 describe("in a thread", () => {
   it("link tools are never folded into a group of steps", () => {
     const rows = [user("u1"), tool("t1"), tool("t2", { name: "link_send", args: { to: "a", message: "hi" } }), tool("t3"), assistant("a1")]
-    render(<ChatView store={new ThreadStore(snapshot(rows))} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />)
+    render(<ChatView store={new ThreadStore(snapshot(rows))} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />)
     expect(screen.getByTestId("row-link-send")).toBeTruthy()
     expect(screen.queryByText(/link_send/)).toBeNull()
   })

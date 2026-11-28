@@ -5,6 +5,7 @@ import type { AppSharedSource } from "./app-shared.js";
 import { Auth, LoginLimiter, type LimiterOptions } from "./auth.js";
 import { createApp } from "./app.js";
 import { ChatHub } from "./chat.js";
+import { ImageStore } from "./images.js";
 import { createMainSocket } from "./main-socket.js";
 import { createTerminalSocket, type TerminalSocketOptions } from "./terminal-socket.js";
 import { routeUpgrades } from "./upgrade.js";
@@ -18,6 +19,8 @@ export interface BridgeOptions {
   chat?: ChatHub;
   /** herdr-app's names and groups for the browser, read-only. */
   appShared?: AppSharedSource;
+  /** Where uploaded images are kept. Without one images are off. */
+  images?: ImageStore;
   maxBufferedBytes?: number;
   terminal?: Omit<TerminalSocketOptions, "session" | "auth">;
   now?: () => number;
@@ -40,7 +43,8 @@ export function createBridge(opts: BridgeOptions): Bridge {
   const auth = new Auth(opts.passphrase, now);
   const limiter = new LoginLimiter(now, opts.limiter);
   const chat = opts.chat ?? new ChatHub({ session: opts.session, liveDir: null });
-  const server = http.createServer(createApp({ session: opts.session, auth, limiter, origins: opts.origins, chat }));
+  const images = opts.images ?? ImageStore.unavailable("there is no folder for them");
+  const server = http.createServer(createApp({ session: opts.session, auth, limiter, origins: opts.origins, chat, images }));
   const main = createMainSocket({
     session: opts.session,
     auth,

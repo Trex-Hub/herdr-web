@@ -6,7 +6,7 @@ A pi agent with [pi-live](https://github.com/Trex-Hub/pi-live) loaded gets a cha
 
 ## Set up
 
-1. Install pi-live 0.2 or later: `pi install git:github.com/Trex-Hub/pi-live`. If you use pi-ask-user, update it instead (`pi update`), because it already includes pi-live. Questions in the chat need the Trex-Hub fork of pi-ask-user (a plain pi-ask-user asks in the terminal only). To try it for one run without installing, start pi with `pi -e git:github.com/Trex-Hub/pi-live`.
+1. Install pi-live 0.2 or later (0.3 or later to send images inside the message, see [Images](#images)): `pi install git:github.com/Trex-Hub/pi-live`. If you use pi-ask-user, update it instead (`pi update`), because it already includes pi-live. Questions in the chat need the Trex-Hub fork of pi-ask-user (a plain pi-ask-user asks in the terminal only). To try it for one run without installing, start pi with `pi -e git:github.com/Trex-Hub/pi-live`.
 2. Restart any pi that is already running. Extensions load at start-up.
 3. Run pi interactively, in a terminal of the core the backend is connected to.
 
@@ -112,10 +112,75 @@ A question from `ask_user` is not shown twice: it has its own panel (or, for a p
 
 ## The composer
 
-- Enter sends. Shift+Enter starts a new line.
-- A draft is kept per terminal.
+- The **Send** button sends. So do ⌘+Return and Ctrl+Return, in every mode of the Return key.
+- The **+** button (left of the model picker) attaches images: see [Images](#images).
+- A draft is kept per terminal, long pastes and images included, and comes back after a reload: see [Drafts](#drafts).
 - While the agent works, a **Stop** button shows, and a message you send waits as pending until the agent takes it.
 - Model and effort pickers switch pi's model and thinking level.
+- A message can be up to 100,000 characters, counted after long pastes are put back in. If it is longer, nothing is sent and a sentence under the box says how long it is.
+
+### The Return key
+
+What Return does is a setting of this browser: the Return key menu (the corner-arrow button) in the sidebar's footer, next to the theme toggle.
+
+| Setting | Return | Shift+Return |
+| --- | --- | --- |
+| **Automatic** (the default) | Adds a line on a phone or a tablet (a device whose main pointer is a finger), and sends anywhere else. | Adds a line. |
+| **Return sends** | Sends. | Adds a line. |
+| **Return adds a line** | Adds a line. | Adds a line. |
+
+- A laptop with a touchscreen is still a laptop: Automatic goes by the main pointer, not by whether there is a touchscreen.
+- The box asks a phone keyboard to label its Return key to match: "send" where Return sends, a plain Return where it adds a line. How the keyboard draws that is up to the phone.
+- A Return that belongs to an input method choosing text (Japanese, Chinese, Korean) never sends.
+
+### Long pastes
+
+Pasting more than 10 lines, or more than 2,000 characters, does not fill the box. The box gets a token such as `[Pasted text #1 · 42 lines]` (or `· 3,412 chars`), and a chip with the same label shows above the box. Typing and shorter pastes work as they always did. Several pastes are numbered 1, 2, 3 in the order they were made; the chips follow the order of the tokens in the text.
+
+- **Tap a chip's label** to open the whole text in a sheet (a panel from the bottom of the screen on a phone, a dialog on a wide screen). **Save** keeps the edit. **Cancel** and Esc close it and drop the edit; a tap outside closes it too, when nothing was edited. **Insert as plain text** puts the text into the box in the token's place, and it is an ordinary typed text from then on. Saving an empty text removes the paste.
+- **The ✕ on a chip** takes the paste out, token and all, in every copy of the token if it was copied into the box more than once. Backspace right after a token (or Delete right before it) takes that one token.
+- **The token stands for the text** only while it is whole in the box. Type inside it and it becomes plain characters. Cut it and paste it back, in the same box, and it is the same paste again. Once the box is empty, and after every send, the pastes are forgotten and the numbering starts again. A paste whose token is no longer in the box is not kept across a reload.
+- **When you send,** every token is replaced by its text, in place, and the whole thing goes to pi as one message. What you typed is trimmed at the start and the end of the message; a paste is sent exactly as it was, spaces and blank lines at its edges included. The thread shows what was sent, not the tokens. If the send fails, the draft stays as it was.
+- **Slash commands** are read after the pastes are put back, so a paste that starts with `/compact keep the plan` is the `/compact` command, as if it had been typed.
+
+### Images
+
+Attach a picture and say where it goes in the message. Three ways, all the same from there:
+
+- **Paste** an image (a screenshot copied to the clipboard) into the box. When the clipboard has text as well, the text wins and is pasted as text, as a [long paste](#long-pastes) if it is long; the image is not attached.
+- **Drop** files on the box. While they are over it, the box shows "Drop images to attach". A file dropped anywhere else on the chat page is not opened by the browser in place of the app; nothing happens with it. The box is the only place that takes files.
+- **Tap +** and pick files. On a phone the picker offers the photo library and the camera.
+
+Each image goes up at once. A marker, `[Image #1]`, goes into the text at the caret (with a space either side where one is needed; a paste replaces what is selected, a drop or the picker adds at the caret), and a chip joins the long-paste chips above the box, in the order of the markers: a thumbnail, "Image #1 · name" and ✕. A bar along the chip's foot shows how far the upload is. **Send waits** until every upload is done; a message of images alone is a message. Move the marker, or write around it, as with any text: `compare [Image #1] with [Image #2]` goes to pi in that order.
+
+- **Tap a chip's label** to see the picture in the viewer (a dialog on a wide screen, the whole screen on a phone): "Image #1" and the file's name, the picture as picked, and **Close** (Esc does the same).
+- **The ✕ on a chip** takes the image out: its marker goes with one space beside it, in every copy of the marker. Backspace right after a marker (or Delete right before it) takes that marker, and the chip with it. A marker that is edited into something else is plain text and the chip goes. The image is kept (as a paste is) until the box is empty, so an undo that brings the marker back brings the image with it. Removing an image does not delete its upload; it expires like the others.
+- **Numbers** are the image's own, counted up from 1 apart from the pastes' and not used again until the box is emptied or a message is sent. A message takes up to 5 images, each up to 20 MB; the numbers go to 99 within one draft.
+- **Refused files** get one sentence under the box each (the same sentence is not said twice) and the other files in the same drop or pick still go ahead. In this order: HEIC or HEIF ("HEIC images can't be sent. Export it as JPEG or PNG."), not a PNG, JPEG, WebP or GIF ("Only PNG, JPEG, WebP and GIF images can be sent."), over 20 MB ("<name> is over 20 MB."), a sixth image ("A message takes at most 5 images."). The backend checks the same again, by the file's bytes.
+- **Big pictures are made smaller.** One whose long edge is over 2,000 px is redrawn at 2,000 px by the browser, in its own type (PNG stays PNG; JPEG and WebP at quality 0.9). A GIF and an animated WebP are never redrawn, and neither is a file the browser cannot read: it goes up as it is. One that is still over 20 MB after that is refused as above.
+- **A failed upload** takes its chip and marker away and shows the backend's sentence ("Images are off: …", "Cannot reach the backend.", …), also when you were looking at another pane at the time: the sentence is under the box when you come back.
+- **What pi is sent** goes one of two ways, and the backend picks one for each message. A message goes **inside the message** (the pictures themselves, as image blocks after the text) when pi-live is 0.3 or later, the message has an image, the model now in use reads images, and the whole message fits the 1 MiB that pi-live takes in one line; the bytes come from the backend's folder, never from the browser. Any other message goes **by paths**: each marker becomes `[Image #1: /path/to/the/file]`, the file in the folder the backend keeps ([Uploaded images](configuration.md#uploaded-images)), and the agent reads it with its `read` tool, as it would a path typed in its own terminal. A message that is too big for the line goes whole by paths, nothing is refused, and the backend writes one line to its log. See [Architecture](architecture.md#images-in-a-message) for why. A path never comes from the browser. A message with images does not go with `/compact`, `/name` or one of pi's own commands ("Images can't go with /compact."); a skill or template is sent like any message.
+- **Inside the message the images are numbered again** in the order of the markers in the text: `[Image #2] … [Image #1]`, after you cut and pasted a marker, reaches the agent as `[Image #1] … [Image #2]` with the pictures in that order. The thread shows the same numbers, since it is built from what pi stored.
+- **A model that cannot see images** gets a line above the box as soon as a draft has an image: "<Model name> can't see images. They'll be sent as file paths, and the agent may not be able to open them." Send stays on, and the message goes by paths. The line follows the model picker, and says nothing for a model that reads images, for a pi-live older than 0.3 (which sends paths and does not say what its model reads), or when the draft has no image.
+
+In the thread a message shows its markers as chips in the run of the text: an image icon and "Image #1", in the bubble and in the pending bubbles above the box. A message that went inside has no "2 images attached" line under it, since every picture has its chip; a message with pictures and no chips for them (pi dropped one, or it came from pi's own terminal) keeps the line, which counts the images pi itself received as image blocks. **Tap a chip** to open the picture in the viewer. Where it comes from depends on how the message went:
+
+- **Sent by paths:** from the backend's folder, as above. These chips expire.
+- **Sent inside the message:** from the session file pi keeps (`GET /api/chat/<terminal>/rows/<row>/images/<n>`), so these chips do not expire, work with the backend's folder off, and are there after the backend restarts or the files have been swept. A message shows chips only when pi kept exactly the pictures its markers name, `[Image #1]` to `[Image #k]` for k pictures; if pi dropped a picture it could not use, or the message came from pi's own terminal, its markers stay plain text. Pi's own notes about a picture (`[Image: original 3000x2000, displayed at 2000x1333. …]`, `[Image converted from … to ….]`, `[Image omitted: …]`) are left out of the bubble. A message waiting in the queue shows its markers as plain text until pi takes it.
+
+- **Expiry.** The backend keeps an image for 48 hours by default (`HERDR_WEB_IMAGE_TTL_HOURS`). After that the chip of a message sent by paths, or of a draft, reads "Image #1 · expired", muted, and the viewer says "This image has expired." The page works it out from the time the backend gave with the row, so no new row is needed; a chip that finds the backend answering 404 for its picture goes muted the same way, and so does every other chip of that picture. A draft whose picture has expired is refused at Send ("Image #1 has expired. Remove it and attach it again.") and stays as it was.
+- If the picture fails to load for another reason, the viewer says "This image could not be loaded." and the chip stays as it is.
+
+### Drafts
+
+What is half written in a box is kept in this browser (its local storage, one entry per terminal, under `herdr-web.draft.<the terminal's address>`), so that a reload or a closed tab does not lose it.
+
+- **Saved** about 300 ms after typing stops, and once more when the page is hidden or closed. A draft that is sent, or emptied, is removed. If the browser has no room (or refuses), the draft stays in the page, nothing is said, and a reload will not bring it back.
+- **What is kept:** the text, each long paste whose token is still in the text (with its whole text), each image whose marker is still in the text (its id on the backend, its name and number), the two counters, and when it was saved. The pictures themselves are not kept in the browser: a restored chip loads its thumbnail, and the viewer its picture, from the backend, as a sent message's chips do.
+- **Comes back** whole after a reload: text, paste chips, image chips. Where an image has expired by then ([Expiry](#images)), its chip is muted and reads "Image #1 · expired", and Send refuses with "Image #1 has expired. Remove it and attach it again."; the draft stays as it was. A picture that had not finished uploading when the page went cannot be found again: its marker is taken out of the text, and a sentence says so ("Image #1 didn't finish uploading. Attach it again.").
+- **Dropped when it is not this terminal's:** a terminal that has the address of an earlier one does not get that terminal's draft. That happens when the same web address reaches another core (one started fresh, or a different backend served there): its first terminal is `t1` again, but it was created at another time, and the stored draft says when its terminal was. A core that is stopped and started again keeps its terminals' addresses and creation times, so their drafts stay. A draft not saved for 7 days, and one this version of the page cannot read, are removed when the page loads.
+- **While a send waits for its answer** (normally a few milliseconds) the box takes nothing: it is read-only, and paste, drop, the **+** button and the chips' ✕ do nothing, so that nothing typed in that time is lost or sent with the wrong message. The draft's copy in the browser is out for that time too, so a page reloaded in the middle of a send shows an empty box (the message goes once, if it goes at all). When the send succeeds the draft is gone, wherever you are in the app by then. When it fails the box is editable again with the draft as it was, and it is saved again a moment later.
+- **Not kept:** the sentence under the box (a failed send, an upload that failed or was refused, a message that is too long), and the bytes of a picture that is still uploading. Drafts belong to one browser: another browser or device does not see them, and two tabs of one browser do not follow each other (the last one to save wins). One rule covers every case: a tab takes out only a copy it saved or loaded itself (when its send starts or succeeds, when its box is left empty, when the browser will not take a write), so none of those takes out a draft the other tab saved since; and saving text replaces whatever is stored, so a failed send's draft, or the next edit, overwrites the other tab's.
 
 ### Slash commands
 

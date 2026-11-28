@@ -1,4 +1,4 @@
-// A pi-live 0.2 socket, written from its docs/protocol.md, for tests of the client. It listens on a
+// A pi-live 0.2 socket (0.3 when its features have "images"), written from its docs/protocol.md, for tests of the client. It listens on a
 // unix socket in a folder of its own, answers a chat client's hello with a welcome, and answers
 // actions by the protocol's refusal rules. What a test wants to force (a welcome of its own, held
 // answers, raw lines, a close with or without goodbye) it does through the methods below.
@@ -115,7 +115,7 @@ export class FakePi {
         if (at < 0) break
         const line = buffer.subarray(0, at).toString("utf8")
         buffer = buffer.subarray(at + 1)
-        if (line.length > 1024 * 1024) return this.refuseLong(socket)
+        if (at > 1024 * 1024) return this.refuseLong(socket)
         let message: any
         try {
           message = JSON.parse(line)
@@ -157,6 +157,11 @@ export class FakePi {
     this.result(action.reqId, this.verdict(action))
   }
 
+  /** Whether this is a pi-live 0.3: its welcome says `images`. */
+  private get takesImages(): boolean {
+    return (this.welcome().features as string[] | undefined)?.includes("images") ?? false
+  }
+
   /** The protocol's answer to an action: null is ok, a string is the refusal sentence. */
   private verdict(action: any): string | null {
     if (this.config.control === false) return "Control is off for this pi."
@@ -164,6 +169,11 @@ export class FakePi {
     if (refusal) return refusal
     switch (action.op) {
       case "send": {
+        // pi-live 0.3 takes `content` (text and image blocks) instead of `text`; 0.2 does not know it and finds the text empty.
+        if (action.content !== undefined && this.takesImages) {
+          if (action.text !== undefined) return "Send either text or content, not both."
+          return Array.isArray(action.content) && action.content.length > 0 ? null : "There is nothing to send."
+        }
         const text = String(action.text ?? "").trim()
         if (text === "") return "There is nothing to send."
         const first = text.split(/\s/)[0]!

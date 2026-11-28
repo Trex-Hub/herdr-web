@@ -1,6 +1,7 @@
 // Session entries on the active branch → rows. Pure: the same entries give the same rows with the
 // same ids. A row's id is its entry's id, plus `.<n>` for the n-th block of an assistant message.
 import { DETAILS_CUT, TOOL_ARG_CUT, TOOL_RESULT_CUT, type NoticeRow, type Row, type Todos, type ToolRow } from "../rows.js"
+import { inlineImages, showImages, withoutNotes, type ThreadImages } from "./images.js"
 import { isRecord, type Entry } from "./session-log.js"
 import { readSnapshot, rowDetails, TODO_TOOL, TodoWalk } from "./todos.js"
 
@@ -8,6 +9,8 @@ export interface BuiltRows {
   rows: Row[]
   /** Tool row id → the entry holding its full result. */
   resultEntry: Map<string, Entry>
+  /** User row id → its entry, for the user messages that carry image blocks (the bridge serves those images from them). */
+  imageEntry: Map<string, Entry>
   /** The agent's todo list as the branch leaves it; null when there is none to show. */
   todos: Todos | null
 }
@@ -18,10 +21,13 @@ interface Walk {
   effort: string | null
   /** The model of the latest `model_change` entry; null until the first, which is the session's start and is not shown. */
   model: string | null
+  /** Where uploaded images are kept; a user's `[Image #n: <path>]` into it is shown as `[Image #n]`. */
+  images: ThreadImages | undefined
+  imageEntry: Map<string, Entry>
 }
 
-export function buildRows(path: Entry[], broken: number[], working: boolean, unreadable: string | null = null): BuiltRows {
-  const walk: Walk = { effort: null, model: null }
+export function buildRows(path: Entry[], broken: number[], working: boolean, unreadable: string | null = null, images?: ThreadImages): BuiltRows {
+  const walk: Walk = { effort: null, model: null, images, imageEntry: new Map() }
   // Pieces keyed by file line, so unreadable lines land where they sit in the file.
   const pieces: { line: number; rows: Row[] }[] = []
   const toolRows = new Map<string, ToolRow>()
@@ -62,7 +68,7 @@ export function buildRows(path: Entry[], broken: number[], working: boolean, unr
   for (const tool of toolRows.values()) {
     if (tool.status === "running" && !working) tool.status = "interrupted"
   }
-  return { rows: placed.flatMap((p) => p.rows), resultEntry, todos: todoWalk.todos() }
+  return { rows: placed.flatMap((p) => p.rows), resultEntry, imageEntry: walk.imageEntry, todos: todoWalk.todos() }
 }
 
 function entryRows(entry: Entry, toolRows: Map<string, ToolRow>, resultEntry: Map<string, Entry>, walk: Walk): Row[] {
@@ -145,7 +151,12 @@ function messageRows(entry: Entry, toolRows: Map<string, ToolRow>, resultEntry: 
   switch (message.role) {
     case "user": {
       const { text, images } = contentText(message.content)
-      return [{ kind: "user", id: entry.id, at: at(entry), text, images }]
+      // A message with image blocks went with its images inside (pi-live 0.3): pi's notes about them are not the user's words.
+      const shown = showImages(images > 0 ? withoutNotes(text) : text, walk.images)
+      // A row is one kind or the other: a marker `showImages` turned back from a path is the file's chip, so its number is not also an inline one.
+      const inline = shown.imageIds.length > 0 ? undefined : inlineImages(shown.text, images)
+      if (images > 0) walk.imageEntry.set(entry.id, entry)
+      return [{ kind: "user", id: entry.id, at: at(entry), text: shown.text, images, ...(shown.imageIds.length > 0 && { imageIds: shown.imageIds }), ...(inline && { inlineImages: inline }) }]
     }
     case "assistant":
       return assistantRows(entry, message, toolRows, walk.effort)

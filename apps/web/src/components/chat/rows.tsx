@@ -10,20 +10,29 @@ import { Message, MessageContent, MessageFooter } from "@/components/ui/message"
 import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace"
 import { sentence } from "@/lib/chat/actions"
 import { capitalise, formatDuration, formatTokens, mainArgumentParts, modelName, noticeText } from "@/lib/chat/format"
+import { inlineImageUrl } from "@/lib/chat/image-view"
 import { cn } from "@/lib/utils"
 import { WithApprovalLine } from "./approval-line"
 import { Markdown } from "./markdown"
+import { MessageText } from "./message-text"
 import { messageView } from "./message-views"
 import { toolView } from "./tools"
+import { useThreadValue } from "./tools/context"
 
 export function UserRowView({ row }: { row: UserRow }) {
+  // Where the images that went inside the message are fetched from: the terminal this thread is of, then the row and the block.
+  const terminal = useThreadValue((s) => s.identity.terminalId, null)
+  const inline = terminal === null ? undefined : row.inlineImages?.map(({ n, index }) => ({ n, src: inlineImageUrl(terminal, row.id, index) }))
   return (
     <Message align="end" data-testid="row-user" data-row-id={row.id}>
       <MessageContent>
         <Bubble variant="secondary" align="end">
-          <BubbleContent className="whitespace-pre-wrap text-[15px] leading-[1.6]">{row.text}</BubbleContent>
+          <BubbleContent className="whitespace-pre-wrap text-[15px] leading-[1.6]">
+            <MessageText text={row.text} images={row.imageIds} inline={inline} />
+          </BubbleContent>
         </Bubble>
-        {row.images > 0 && (
+        {/* Every picture of a message with `inlineImages` has its chip, so the count would say it twice. */}
+        {row.images > 0 && row.inlineImages === undefined && (
           <span className="self-end px-1 text-xs text-muted-foreground">
             {row.images} {row.images === 1 ? "image" : "images"} attached
           </span>

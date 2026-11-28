@@ -77,5 +77,7 @@ export function scratchEnv(root = scratchRoot(), base = process.env) {
   /** @type {NodeJS.ProcessEnv} */
   const env = { ...base }
   for (const k of REMOVED) delete env[k]
-  return { ...env, HC_SESSION: "herdr-web-test", XDG_STATE_HOME: state, XDG_CONFIG_HOME: config, PI_LIVE_DIR: live }
+  // The backend's image folder: named here, made by the backend itself (it insists on mode 0700 and refuses a folder that is anything else).
+  const images = path.join(abs, "images")
+  return { ...env, HC_SESSION: "herdr-web-test", XDG_STATE_HOME: state, XDG_CONFIG_HOME: config, PI_LIVE_DIR: live, HERDR_WEB_IMAGE_DIR: images }
 }

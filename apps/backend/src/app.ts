@@ -1,5 +1,6 @@
-import type { NextFunction, Request, Response } from "express";
+import type { ErrorRequestHandler, NextFunction, Request, RequestHandler, Response } from "express";
 import express, { type Express } from "express";
+import fs from "node:fs";
 import type { CoreSession } from "@herdr-web/core-client";
 import {
   CHAT_OPERATION_NAMES,
@@ -12,7 +13,15 @@ import {
   ChatSendInputSchema,
   ChatStopInputSchema,
   type ChatOperationName,
+  HEIC_TYPES,
+  IMAGE_HEIC_MESSAGE,
+  IMAGE_ID,
+  IMAGE_TYPE_MESSAGE,
+  IMAGES_PATH,
+  isImageType,
+  isLocalTerminal,
   KillInputSchema,
+  MAX_IMAGE_BYTES,
   OPERATION_NAMES,
   OPS_PREFIX,
   PinInputSchema,
@@ -25,6 +34,7 @@ import {
 import { Auth, LoginLimiter, sessionCookie } from "./auth.js";
 import type { ChatHub } from "./chat.js";
 import { ChatOperations } from "./chat-operations.js";
+import { extensionOf, imagesOffMessage, type ImageStore, sniff } from "./images.js";
 import { OperationFailure, Operations } from "./operations.js";
 
 export interface AppOptions {
@@ -33,10 +43,11 @@ export interface AppOptions {
   limiter: LoginLimiter;
   origins: readonly string[];
   chat: ChatHub;
+  images: ImageStore;
 }
 
-/** Login, a session check, and the debugging endpoints. */
-export function createApp({ session, auth, limiter, origins, chat }: AppOptions): Express {
+/** Login, a session check, the operations, the images, and the debugging endpoints. */
+export function createApp({ session, auth, limiter, origins, chat, images }: AppOptions): Express {
   const app = express();
   app.disable("x-powered-by");
   // The bridge listens on loopback only, so anything forwarded comes from our own proxy
@@ -140,7 +151,7 @@ export function createApp({ session, auth, limiter, origins, chat }: AppOptions)
 
   // The operations that change core. Each needs the cookie (and, from a browser, an allowed Origin: see above).
   const operations = new Operations(session);
-  const chatOperations = new ChatOperations(session, chat);
+  const chatOperations = new ChatOperations(session, chat, images);
   interface Parser {
     safeParse(value: unknown): { success: true; data: unknown } | { success: false; error: { issues: Array<{ path: PropertyKey[]; message: string }> } };
   }
@@ -188,6 +199,71 @@ export function createApp({ session, auth, limiter, origins, chat }: AppOptions)
 
   app.get(STARTERS_PATH, requireSignIn, (_req, res) => {
     operations.starters().then((starters) => res.json({ starters }), (err: unknown) => fail(res, err));
+  });
+
+  // Images: the raw file in, an id out, and the file back by its id. Both need the cookie; the POST is held to the Origin rule above.
+  const imagesOn = (_req: Request, res: Response, next: NextFunction) => {
+    if (images.offReason === null) next();
+    else res.status(503).json({ error: imagesOffMessage(images.offReason) });
+  };
+  const declaredType = (req: Request): string => (req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+  // The type the browser says, before any of the body is read.
+  const checkDeclaredType: RequestHandler = (req, res, next) => {
+    const type = declaredType(req);
+    if (HEIC_TYPES.includes(type)) res.status(415).json({ error: IMAGE_HEIC_MESSAGE });
+    else if (!isImageType(type)) res.status(415).json({ error: IMAGE_TYPE_MESSAGE });
+    else next();
+  };
+  const storeImage: RequestHandler = (req, res) => {
+    const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    // The type the bytes say has to be the one the browser said.
+    const found = sniff(bytes);
+    if (found === "heic") res.status(415).json({ error: IMAGE_HEIC_MESSAGE });
+    else if (found === null || found !== declaredType(req)) res.status(415).json({ error: IMAGE_TYPE_MESSAGE });
+    else images.put(bytes, extensionOf(found)).then((id) => res.json({ id }), (err: unknown) => fail(res, err));
+  };
+  const tooLarge: ErrorRequestHandler = (err: Error & { type?: string }, _req, res, next) => {
+    if (err.type === "entity.too.large") res.status(413).json({ error: "This image is over 20 MB." });
+    else next(err);
+  };
+  app.post(IMAGES_PATH, requireSignIn, imagesOn, checkDeclaredType, express.raw({ type: () => true, limit: MAX_IMAGE_BYTES }), storeImage, tooLarge);
+  app.get(`${IMAGES_PATH}/:id`, requireSignIn, imagesOn, (req, res) => {
+    const id = String(req.params["id"]);
+    if (!IMAGE_ID.test(id)) {
+      res.status(400).json({ error: "Bad request: id: not an image id." });
+      return;
+    }
+    const image = images.find(id);
+    const expired = () => res.status(404).json({ error: "This image has expired." });
+    if (!image) {
+      expired();
+      return;
+    }
+    fs.promises.readFile(image.path).then(
+      (bytes) => {
+        res.setHeader("Content-Type", image.type);
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Cache-Control", "private");
+        res.end(bytes);
+      },
+      (err: NodeJS.ErrnoException) => (err.code === "ENOENT" ? expired() : fail(res, err)),
+    );
+  });
+
+  // An image that went to pi inside a message: it lives in the session file, so this does not need the image folder (and does not
+  // expire with it). The type is the one the bytes are, never the one the session file says; whatever is missing is a 404.
+  app.get(`${CHAT_PREFIX}:terminal/rows/:row/images/:index`, requireSignIn, (req, res) => {
+    const terminal = String(req.params["terminal"]);
+    const index = String(req.params["index"]);
+    const image = isLocalTerminal(terminal) && /^(0|[1-9]\d{0,5})$/.test(index) ? chatOperations.inlineImage(terminal, String(req.params["row"]), Number(index)) : null;
+    if (!image) {
+      res.status(404).json({ error: "There is no such image." });
+      return;
+    }
+    res.setHeader("Content-Type", image.type);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+    res.end(image.bytes);
   });
 
   // Malformed JSON and the like: a plain 400, not a stack trace.

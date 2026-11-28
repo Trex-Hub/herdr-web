@@ -11,7 +11,7 @@ import { assistant, fakeActions, feeder, live, snapshot, thinking, tool, user } 
 
 const named = (id: string, name: string, over = {}) => tool(id, { name, args: {}, ...over })
 const steps = (...rows: Row[]) => rows as GroupItem["rows"]
-const mount = (store: ThreadStore) => render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" onShowTerminal={() => {}} />)
+const mount = (store: ThreadStore) => render(<ChatView store={store} actions={fakeActions()} disabledReason={null} draftKey="t1" created={1} onShowTerminal={() => {}} />)
 const triggers = () => screen.getAllByTestId("group-trigger")
 const expanded = () => triggers().map((t) => t.getAttribute("aria-expanded"))
 

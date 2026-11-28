@@ -18,8 +18,8 @@ describe("mainArgument", () => {
 
 describe("modelName", () => {
   const models = [
-    { id: "llama-swap/zorro-davidau-3.8-flash-next", name: "Zorro 3.8 flash", reasoning: true },
-    { id: "llama-swap/local", name: "Local", reasoning: false },
+    { id: "llama-swap/zorro-davidau-3.8-flash-next", name: "Zorro 3.8 flash", reasoning: true, images: null },
+    { id: "llama-swap/local", name: "Local", reasoning: false, images: null },
   ]
   it("shows the display name when the exact id is listed, else the id", () => {
     expect(modelName(models, "llama-swap/zorro-davidau-3.8-flash-next")).toBe("Zorro 3.8 flash")

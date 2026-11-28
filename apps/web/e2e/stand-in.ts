@@ -3,11 +3,14 @@ import net from "node:net"
 import path from "node:path"
 
 /**
- * What a pi with pi-live 0.2 looks like from the backend, with no pi and no model: a socket of its own and a `<sessionId>.json` in
+ * What a pi with pi-live 0.2 or 0.3 looks like from the backend, with no pi and no model: a socket of its own and a `<sessionId>.json` in
  * pi-live's folder (the scratch root's `live`, which the backend under test watches), the `welcome` that carries the first
  * picture of the chat, and answers (`action_result`, matched by `reqId`) to what the backend asks of it. A `send` plays a turn
  * recorded from a live pi (packages/agents/test/fixtures/pi/session-b-tools.jsonl: thinking, two tool calls of which one fails,
  * a final answer), with the reply written in pieces. Only the words of the user's message are new.
+ *
+ * It is pi-live 0.2 unless its `features` has "images", which makes it 0.3: `send` may carry `content` (text and image blocks) and
+ * every model record says what it takes in (`input`). A client line over 1 MiB ends the connection, as pi-live does.
  */
 
 const RECORDED = path.resolve(import.meta.dirname, "../../../packages/agents/test/fixtures/pi/session-b-tools.jsonl")
@@ -17,16 +20,23 @@ interface Model {
   id: string
   name: string
   reasoning: boolean
+  /** What the model takes in. Only a pi-live 0.3 says it. */
+  input: ("text" | "image")[]
   efforts: string[]
 }
 const MODELS: Model[] = [
-  { provider: "stand", id: "alpha", name: "Alpha", reasoning: true, efforts: ["off", "low", "high"] },
-  { provider: "stand", id: "beta", name: "Beta", reasoning: false, efforts: ["off"] },
+  { provider: "stand", id: "alpha", name: "Alpha", reasoning: true, input: ["text", "image"], efforts: ["off", "low", "high"] },
+  { provider: "stand", id: "beta", name: "Beta", reasoning: false, input: ["text"], efforts: ["off"] },
 ]
+/** pi-live's limit for a line from a client (`MAX_LINE_BYTES`), not counting the newline. */
+const MAX_LINE_BYTES = 1024 * 1024
+
+/** A block of `send`'s `content`, as pi-live 0.3 takes it. */
+export type ContentBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string }
 
 /** An action as it is on pi-live's wire. */
 export type Action = { type: "action"; reqId: string } & (
-  | { op: "send"; text: string }
+  | { op: "send"; text?: string; content?: ContentBlock[] }
   | { op: "stop" }
   | { op: "set_model"; model: string }
   | { op: "set_effort"; effort: string }
@@ -81,6 +91,8 @@ export class StandIn {
   private askCount = 0
   private rejection: string | null = null
   closed = false
+  /** Client lines over pi-live's limit, each of which ended its connection. */
+  overlong = 0
   /** Connections the backend has made to this pi. */
   hellos = 0
   readonly sessionId: string
@@ -130,7 +142,7 @@ export class StandIn {
       socketPath,
       mode: "tui",
       terminal: this.opts.terminalId,
-      version: "0.2.0",
+      version: this.images ? "0.3.0" : "0.2.0",
     }
     const tmp = `${this.jsonPath}.${process.pid}.tmp`
     fs.writeFileSync(tmp, JSON.stringify(body) + "\n", { mode: 0o600 })
@@ -146,6 +158,7 @@ export class StandIn {
       for (let at = this.buffer.indexOf("\n"); at >= 0; at = this.buffer.indexOf("\n")) {
         const line = this.buffer.slice(0, at)
         this.buffer = this.buffer.slice(at + 1)
+        if (Buffer.byteLength(line) > MAX_LINE_BYTES) return this.tooLong(socket)
         const message = JSON.parse(line) as { type: string }
         if (message.type === "hello" && !said) {
           said = true
@@ -163,6 +176,23 @@ export class StandIn {
     socket.on("error", () => {})
   }
 
+  private tooLong(socket: net.Socket): void {
+    this.overlong++
+    this.buffer = ""
+    socket.destroy()
+  }
+
+  /** Whether this is a pi-live 0.3 (`"images"` in its features). */
+  private get images(): boolean {
+    return (this.opts.features ?? ["chat", "control"]).includes("images")
+  }
+
+  /** A model as pi-live says it: only 0.3 says `input`. */
+  private said(model: Model): Record<string, unknown> {
+    const { input, ...rest } = model
+    return this.images ? { ...rest, input } : rest
+  }
+
   private send(message: Record<string, unknown>): void {
     if (this.client && !this.client.destroyed) this.client.write(JSON.stringify(message) + "\n")
   }
@@ -170,7 +200,7 @@ export class StandIn {
   private chatPicture() {
     return {
       state: this.stateBody(),
-      models: MODELS,
+      models: MODELS.map((m) => this.said(m)),
       commands: [],
       reply: { blocks: [] },
       tools: [],
@@ -182,7 +212,7 @@ export class StandIn {
     return {
       type: "welcome",
       protocol: 1,
-      version: "0.2.0",
+      version: this.images ? "0.3.0" : "0.2.0",
       features,
       control,
       session: { id: this.sessionId, file: this.file, cwd: "/tmp", pid: process.pid, mode: "tui", terminal: this.opts.terminalId },
@@ -210,7 +240,7 @@ export class StandIn {
   private stateBody() {
     return {
       leafId: this.leaf,
-      model: { provider: this.model.provider, id: this.model.id, name: this.model.name, reasoning: this.model.reasoning },
+      model: { provider: this.model.provider, id: this.model.id, name: this.model.name, reasoning: this.model.reasoning, ...(this.images && { input: this.model.input }) },
       effort: this.effort,
       efforts: this.model.efforts,
       working: this.working,
@@ -228,10 +258,19 @@ export class StandIn {
   private act(action: Action): void {
     this.actions.push(action)
     switch (action.op) {
-      case "send":
+      case "send": {
+        if (action.content !== undefined) {
+          // pi-live 0.2 knows no `content`, and finds the `text` empty. 0.3 joins the text blocks with a newline and puts the images after them.
+          if (!this.images) return this.result(action.reqId, "There is nothing to send.")
+          const text = action.content.flatMap((b) => (b.type === "text" && b.text.trim() !== "" ? [b.text] : [])).join("\n")
+          this.result(action.reqId)
+          this.pending = this.play(text, action.content.filter((b) => b.type === "image"))
+          return
+        }
         this.result(action.reqId)
-        this.pending = this.play(action.text)
+        this.pending = this.play(action.text ?? "")
         return
+      }
       case "stop":
         this.cancelled = true
         this.result(action.reqId)
@@ -277,7 +316,7 @@ export class StandIn {
   }
 
   /** The recorded turn (lines 6 to 10), after the user's own words in place of the recorded ones. */
-  private async play(text: string): Promise<void> {
+  private async play(text: string, images: ContentBlock[] = []): Promise<void> {
     const step = this.opts.stepMs ?? 150
     this.cancelled = false
     this.working = true
@@ -287,7 +326,7 @@ export class StandIn {
     for (const id of new Set([...lines.matchAll(/"(?:id|toolCallId|parentId)":\s*"([^"]+)"/g)].map((m) => m[1]!))) lines = lines.split(`"${id}"`).join(`"${id}-${n}"`)
     const [user, call, resultA, resultB, answer] = lines.split("\n").map((l) => JSON.parse(l) as Entry)
     user!.parentId = this.leaf
-    const typed = { ...user!, message: { ...(user!.message as object), content: [{ type: "text", text }] } }
+    const typed = { ...user!, message: { ...(user!.message as object), content: [{ type: "text", text }, ...images] } }
     this.state()
     this.append(JSON.stringify(typed))
     this.leaf = user!.id

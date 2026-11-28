@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RowSchema, ThreadChangeSchema, ThreadSnapshotSchema } from "@herdr-web/agents/rows";
+import { IMAGE_ID, RowSchema, ThreadChangeSchema, ThreadSnapshotSchema } from "@herdr-web/agents/rows";
 
 // --- chat ---------------------------------------------------------------------------------------
 // A chat is the conversation of an agent running in one terminal of the bridge's own computer.
@@ -37,12 +37,36 @@ export function chatPath(name: ChatOperationName): string {
   return CHAT_PREFIX + name;
 }
 
+/** `GET` this for the `index`-th image (from 0) of the user row `row` whose `inlineImages` name it. */
+export function inlineImagePath(terminal: string, row: string, index: number): string {
+  return `${CHAT_PREFIX}${terminal}/rows/${encodeURIComponent(row)}/images/${index}`;
+}
+
 /** The longest message the app may send. */
 export const MAX_MESSAGE_CHARS = 100_000;
 /** The most rows one `older` page may ask for. */
 export const MAX_PAGE = 200;
 
-export const ChatSendInputSchema = z.object({ terminal: Local, text: z.string().min(1).max(MAX_MESSAGE_CHARS) }).strict();
+/** The most images one message may carry. */
+export const MAX_MESSAGE_IMAGES = 5;
+/**
+ * An image of a message: `[Image #n]` in the text stands for the uploaded file `id` (see `POST /api/images`). `n` is what the
+ * composer counted up to, so it is not 1 to 5 but 1 to 99.
+ */
+export const ChatImageSchema = z.object({ n: z.number().int().min(1).max(99), id: z.string().regex(IMAGE_ID, "not an image id") }).strict();
+export type ChatImage = z.infer<typeof ChatImageSchema>;
+
+export const ChatSendInputSchema = z
+  .object({
+    terminal: Local,
+    text: z.string().min(1).max(MAX_MESSAGE_CHARS),
+    images: z
+      .array(ChatImageSchema)
+      .max(MAX_MESSAGE_IMAGES)
+      .refine((images) => new Set(images.map((i) => i.n)).size === images.length, "a number is used twice")
+      .optional(),
+  })
+  .strict();
 export const ChatStopInputSchema = z.object({ terminal: Local }).strict();
 export const ChatModelInputSchema = z.object({ terminal: Local, model: z.string().min(1).max(300) }).strict();
 export const ChatEffortInputSchema = z.object({ terminal: Local, effort: z.string().min(1).max(32) }).strict();

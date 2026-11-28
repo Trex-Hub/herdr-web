@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { EMPTY_LIVE, type Row, type ThreadSnapshot } from "@herdr-web/agents/rows"
 import { ChatView } from "@/components/chat/chat-view"
+import { ReturnKeyMenu } from "@/components/shell/return-key-menu"
 import { ThemeToggle } from "@/components/shell/sidebar"
 import { Button } from "@/components/ui/button"
 import type { ChatActions } from "@/lib/chat/actions"
@@ -11,6 +12,7 @@ import { APPROVAL_MODES, approvalThread, ASK_MODES, WAITING_MODES, asksThread, a
 
 type Scenario = "every" | "empty" | "long" | "paged" | "link" | `todo-${TodoMode}` | `ask-${AskMode}` | `waiting-${WaitingMode}` | `approval-${ApprovalMode}`
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+let uploads = 0
 
 function snapshotFor(s: Scenario): { snapshot: ThreadSnapshot; older: Row[] } {
   if (s === "empty") return { snapshot: snapshotOf([]), older: [] }
@@ -112,6 +114,14 @@ export function DevChat() {
           return
         }
         void play(turnSteps(text, MARKDOWN_ANSWER))
+      },
+      // A made-up upload, so the composer's image chips can be looked at: five steps, then an id.
+      uploadImage: async (_image, onProgress) => {
+        for (let i = 1; i <= 5; i++) {
+          await sleep(160)
+          onProgress(i / 5)
+        }
+        return `${"A".repeat(16)}${String(++uploads).padStart(6, "0")}.png`
       },
       stop: async () => {
         thread.token.cancelled = true
@@ -260,6 +270,7 @@ export function DevChat() {
         )}
         <span className="flex-1" />
         <ThemeToggle />
+        <ReturnKeyMenu />
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         {view === "terminal" ? (
@@ -270,7 +281,7 @@ export function DevChat() {
             </Button>
           </div>
         ) : (
-          <ChatView key={`${scenario}-${run}`} store={store} actions={actions} disabledReason={disabled ? "Disconnected from the backend. Nothing is queued." : null} draftKey={`dev-${identity.terminalId}`} onShowTerminal={() => setView("terminal")} />
+          <ChatView key={`${scenario}-${run}`} store={store} actions={actions} disabledReason={disabled ? "Disconnected from the backend. Nothing is queued." : null} draftKey={`dev-${identity.terminalId}`} created={0} onShowTerminal={() => setView("terminal")} />
         )}
       </div>
     </div>

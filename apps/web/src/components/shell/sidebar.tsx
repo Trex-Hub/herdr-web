@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils"
 import type { AppShared, Terminal } from "@herdr-web/protocol"
 import { KebabMenu, OpError, type KillTarget } from "./operations"
 import { PiMark } from "./pi-mark"
+import { ReturnKeyMenu } from "./return-key-menu"
 
 export const dotClass: Record<AgentState, string> = {
   needs_you: "bg-red-500",
@@ -219,7 +220,10 @@ export function Sidebar({ shell, groups, resolved, now, stale, onSelect, onColla
         </section>
       </div>
       <div className="flex items-center justify-between border-t border-sidebar-border p-2">
-        <ThemeToggle />
+        <div className="flex items-center gap-1">
+          <ThemeToggle />
+          <ReturnKeyMenu />
+        </div>
         <Button variant="ghost" size="sm" onClick={onSignOut} data-testid="sign-out">
           <LogOut className="size-4" />
           Sign out
