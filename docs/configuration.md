@@ -46,6 +46,10 @@ The default follows the page's host on purpose. A fixed `127.0.0.1` would be a d
 
 To open the app from another address, add that address's origin to `HERDR_WEB_ORIGINS`. If you forget, the sign-in page tells you that the backend refused the page. If the backend is not running at all, it says that instead.
 
+### In the browser
+
+The Return key setting (Automatic, Return sends, Return adds a line) is not a backend or build setting. It is kept in this browser's local storage, like the theme, and is changed from the Return key menu in the sidebar's footer, next to the theme toggle. What each choice does is in [chat.md](chat.md#the-return-key).
+
 ## Debugging endpoints
 
 ```sh

@@ -112,10 +112,35 @@ A question from `ask_user` is not shown twice: it has its own panel (or, for a p
 
 ## The composer
 
-- Enter sends. Shift+Enter starts a new line.
-- A draft is kept per terminal.
+- The **Send** button sends. So do ⌘+Return and Ctrl+Return, in every mode of the Return key.
+- A draft is kept per terminal, long pastes included, until the page is reloaded.
 - While the agent works, a **Stop** button shows, and a message you send waits as pending until the agent takes it.
 - Model and effort pickers switch pi's model and thinking level.
+- A message can be up to 100,000 characters, counted after long pastes are put back in. If it is longer, nothing is sent and a sentence under the box says how long it is.
+
+### The Return key
+
+What Return does is a setting of this browser: the Return key menu (the corner-arrow button) in the sidebar's footer, next to the theme toggle.
+
+| Setting | Return | Shift+Return |
+| --- | --- | --- |
+| **Automatic** (the default) | Adds a line on a phone or a tablet (a device whose main pointer is a finger), and sends anywhere else. | Adds a line. |
+| **Return sends** | Sends. | Adds a line. |
+| **Return adds a line** | Adds a line. | Adds a line. |
+
+- A laptop with a touchscreen is still a laptop: Automatic goes by the main pointer, not by whether there is a touchscreen.
+- The box asks a phone keyboard to label its Return key to match: "send" where Return sends, a plain Return where it adds a line. How the keyboard draws that is up to the phone.
+- A Return that belongs to an input method choosing text (Japanese, Chinese, Korean) never sends.
+
+### Long pastes
+
+Pasting more than 10 lines, or more than 2,000 characters, does not fill the box. The box gets a token such as `[Pasted text #1 · 42 lines]` (or `· 3,412 chars`), and a chip with the same label shows above the box. Typing and shorter pastes work as they always did. Several pastes are numbered 1, 2, 3 in the order they were made; the chips follow the order of the tokens in the text.
+
+- **Tap a chip's label** to open the whole text in a sheet (a panel from the bottom of the screen on a phone, a dialog on a wide screen). **Save** keeps the edit. **Cancel** and Esc close it and drop the edit; a tap outside closes it too, when nothing was edited. **Insert as plain text** puts the text into the box in the token's place, and it is an ordinary typed text from then on. Saving an empty text removes the paste.
+- **The ✕ on a chip** takes the paste out, token and all. Backspace right after a token (or Delete right before it) does the same.
+- **The token stands for the text** only while it is whole in the box. Type inside it and it becomes plain characters. Cut it and paste it back, in the same box, and it is the same paste again. Once the box is empty, and after every send, the pastes are forgotten and the numbering starts again.
+- **When you send,** every token is replaced by its text, in place, and the whole thing goes to pi as one message. The thread shows what was sent, not the tokens. If the send fails, the draft stays as it was.
+- **Slash commands** are read after the pastes are put back, so a paste that starts with `/compact keep the plan` is the `/compact` command, as if it had been typed.
 
 ### Slash commands
 
