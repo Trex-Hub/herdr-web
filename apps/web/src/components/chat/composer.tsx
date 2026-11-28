@@ -199,7 +199,7 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
   const efforts = capabilities.efforts && capabilities.efforts.list.length > 1 ? capabilities.efforts : null
   const shownError = error ?? selectorError ?? (tooLong !== null ? `This message is ${grouped(tooLong)} characters. The most is ${grouped(MAX_MESSAGE_CHARS)}.` : null)
   const chips = pastesInOrder(draft)
-  const sheetPaste = editing === null ? null : (draft.pastes.find((p) => p.n === editing) ?? null)
+  const sheetPaste = editing === null ? null : (chips.find((p) => p.n === editing) ?? null)
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-3" data-testid="composer" data-disabled={disabled}>
       {reason && (

@@ -2,10 +2,12 @@
  * The composer's draft, without React: the text in the box, and the long pastes held out of it.
  *
  * A long paste leaves a token in the text, `[Pasted text #1 · 42 lines]`, and keeps its full text
- * here. A token counts only while its exact characters are in the text: every edit reconciles the
- * pastes against the text, so a token that was edited, cut or deleted takes its paste with it and
- * the characters left over are plain typed text. Every function returns a new draft and where the
- * caret goes. Attachments (DEV-45) add their own kind of token to the same text.
+ * here. A paste counts (a chip, its text in the sent message) only while its exact token is in the
+ * text, and it is kept until the draft is emptied: a token that is cut and pasted back, or comes back
+ * by undoing a delete or typing it again, is the same paste again, and the characters of a broken
+ * token are plain typed text meanwhile. Numbers are not reused within a draft, so a token's
+ * characters name one paste. Every function returns a new draft and where the caret goes.
+ * Attachments (DEV-45) add their own kind of token to the same text.
  */
 
 export interface Paste {
@@ -84,17 +86,12 @@ export function pastesInOrder(draft: Draft): Paste[] {
   return tokenSpans(draft).map((s) => draft.pastes.find((p) => p.n === s.n)!)
 }
 
-/** Drops the pastes whose tokens are no longer in the text. Numbering starts again once the draft is empty. */
-function reconcile(draft: Draft): Draft {
-  if (draft.text === "") return blankDraft()
-  if (draft.pastes.length === 0) return draft
-  const kept = new Set(tokenSpans(draft).map((s) => s.n))
-  return kept.size === draft.pastes.length ? draft : { ...draft, pastes: draft.pastes.filter((p) => kept.has(p.n)) }
-}
+/** An emptied draft forgets everything, and numbering starts again. */
+const settle = (draft: Draft): Draft => (draft.text === "" ? blankDraft() : draft)
 
 function cut(draft: Draft, span: Span): Edit {
   const text = draft.text.slice(0, span.start) + draft.text.slice(span.end)
-  return { draft: reconcile({ ...draft, text, pastes: draft.pastes.filter((p) => p.n !== span.n) }), caret: span.start }
+  return { draft: settle({ ...draft, text }), caret: span.start }
 }
 
 /** A long paste at the selection, replacing it: the token goes in, the full text is kept. */
@@ -102,13 +99,13 @@ export function insertPaste(draft: Draft, start: number, end: number, pasted: st
   const paste: Paste = { n: draft.next, text: pasted }
   const token = pasteToken(paste)
   const text = draft.text.slice(0, start) + token + draft.text.slice(end)
-  return { draft: reconcile({ text, pastes: [...draft.pastes, paste], next: draft.next + 1 }), caret: start + token.length }
+  return { draft: { text, pastes: [...draft.pastes, paste], next: draft.next + 1 }, caret: start + token.length }
 }
 
 /**
  * The textarea's text changed to `text`, with the caret now at `caret`. `inputType` is the input
- * event's: a Backspace just after a token (or a Delete just before it) takes the whole token and its
- * paste away. Any other change reconciles: a token left incomplete drops its paste and stays as text.
+ * event's: a Backspace just after a token (or a Delete just before it) takes the whole token away.
+ * Any other change just takes the new text: a token left incomplete is typed text from then on.
  */
 export function change(draft: Draft, text: string, caret: number, inputType?: string): Edit {
   // A key press deletes one character at the caret; any other way of deleting leaves the rest of the token behind.
@@ -116,14 +113,13 @@ export function change(draft: Draft, text: string, caret: number, inputType?: st
     const span = tokenSpans(draft).find((s) => (inputType === "deleteContentBackward" ? s.end === caret + 1 : inputType === "deleteContentForward" && s.start === caret))
     if (span) return cut(draft, span)
   }
-  return { draft: reconcile({ ...draft, text }), caret }
+  return { draft: settle({ ...draft, text }), caret }
 }
 
-/** The chip's remove button: the paste and its token both go. */
+/** The chip's remove button: the token goes, and the paste with it (it comes back if the token does). */
 export function removePaste(draft: Draft, n: number): Edit {
   const span = tokenSpans(draft).find((s) => s.n === n)
-  if (span) return cut(draft, span)
-  return { draft: reconcile({ ...draft, pastes: draft.pastes.filter((p) => p.n !== n) }), caret: draft.text.length }
+  return span ? cut(draft, span) : { draft, caret: draft.text.length }
 }
 
 /** The sheet's Save: the paste's text is replaced and the token's label with it. Saving nothing removes the paste. */
@@ -140,13 +136,13 @@ export function savePaste(draft: Draft, n: number, text: string): Edit {
   }
 }
 
-/** The sheet's "Insert as plain text": the text takes the token's place, and the paste goes. */
+/** The sheet's "Insert as plain text": the text takes the token's place, and the token is gone. */
 export function inlinePaste(draft: Draft, n: number, text: string): Edit {
   const plain = normalizeNewlines(text)
   const span = tokenSpans(draft).find((s) => s.n === n)
   if (!span) return { draft, caret: draft.text.length }
   const next = draft.text.slice(0, span.start) + plain + draft.text.slice(span.end)
-  return { draft: reconcile({ ...draft, text: next, pastes: draft.pastes.filter((p) => p.n !== n) }), caret: span.start + plain.length }
+  return { draft: settle({ ...draft, text: next }), caret: span.start + plain.length }
 }
 
 /** What gets sent: every token replaced, in place, by its paste's full text. Text pasted in is never read for tokens again. */
