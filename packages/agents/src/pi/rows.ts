@@ -153,7 +153,8 @@ function messageRows(entry: Entry, toolRows: Map<string, ToolRow>, resultEntry: 
       const { text, images } = contentText(message.content)
       // A message with image blocks went with its images inside (pi-live 0.3): pi's notes about them are not the user's words.
       const shown = showImages(images > 0 ? withoutNotes(text) : text, walk.images)
-      const inline = inlineImages(shown.text, images)
+      // A row is one kind or the other: a marker `showImages` turned back from a path is the file's chip, so its number is not also an inline one.
+      const inline = shown.imageIds.length > 0 ? undefined : inlineImages(shown.text, images)
       if (images > 0) walk.imageEntry.set(entry.id, entry)
       return [{ kind: "user", id: entry.id, at: at(entry), text: shown.text, images, ...(shown.imageIds.length > 0 && { imageIds: shown.imageIds }), ...(inline && { inlineImages: inline }) }]
     }

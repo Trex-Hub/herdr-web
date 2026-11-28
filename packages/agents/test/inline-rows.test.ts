@@ -172,6 +172,30 @@ describe("user rows of a session with images inside the messages", () => {
     expect("imageIds" in user("u2")).toBe(false)
   })
 
+  it("is one kind or the other: a path marker into the folder next to an image block gives the file's chip, and no inline one", () => {
+    // Typed by hand (or kept from an earlier message): the text names a file of the folder, and the message also carries a block.
+    const file = write(withImages(null, `see [Image #1: ${DIR}/${A}]`, ["AA"], "u1"))
+    const row = rowsOf(file).user("u1")
+    expect(row).toMatchObject({ text: "see [Image #1]", images: 1, imageIds: [{ n: 1, id: A, expiresAt: 1000 }] })
+    expect("inlineImages" in row).toBe(false)
+    expect(RowSchema.safeParse(row).success).toBe(true)
+  })
+
+  it("is one kind or the other when the numbers do not agree either: a path marker and an inline-looking one", () => {
+    const file = write(withImages(null, `[Image #1] and [Image #2: ${DIR}/${A}]`, ["AA", "BB"], "u1"))
+    const row = rowsOf(file).user("u1")
+    expect(row).toMatchObject({ text: "[Image #1] and [Image #2]", images: 2, imageIds: [{ n: 2, id: A, expiresAt: 1000 }] })
+    expect("inlineImages" in row).toBe(false)
+  })
+
+  it("keeps the path marker as written when it is outside the folder, and then the blocks may be chips", () => {
+    const file = write(withImages(null, "see [Image #1: /elsewhere/AAAAAAAAAAAAAAAAAAAAAA.png] and [Image #2]", ["AA", "BB"], "u1"))
+    const row = rowsOf(file).user("u1")
+    expect(row.text).toBe("see [Image #1: /elsewhere/AAAAAAAAAAAAAAAAAAAAAA.png] and [Image #2]")
+    expect("imageIds" in row).toBe(false)
+    expect("inlineImages" in row).toBe(false) // the numbers are {2} for two blocks: not 1 to 2
+  })
+
   it("does not need the image folder: the chips are the same without one", () => {
     const file = write(withImages(null, "a [Image #1]", ["AA"], "u1"))
     expect(rowsOf(file, undefined).user("u1")).toMatchObject({ inlineImages: [{ n: 1, index: 0 }] })
