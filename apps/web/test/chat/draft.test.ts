@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { blankDraft, change, expand, inlinePaste, insertPaste, isLongPaste, lineCount, normalizeNewlines, outgoing, pasteLabel, pasteSize, pasteToken, pastesInOrder, removePaste, savePaste, tokenSpans, type Draft } from "@/lib/chat/draft"
+import { blankDraft, change, chipsInOrder, dropImage, expand, imagesInOrder, imageToken, inlinePaste, insertImage, insertPaste, isLongPaste, lineCount, normalizeNewlines, outgoing, outgoingImages, pasteLabel, pasteSize, pasteToken, pastesInOrder, patchImage, removeImage, removePaste, savePaste, tokenSpans, uploading, type Draft } from "@/lib/chat/draft"
 
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n")
 const chars = (n: number) => "x".repeat(n)
@@ -170,7 +170,7 @@ describe("deleting a token", () => {
     const base = pasted(chars(2500))
     const token = base.text
     const draft = { ...base, text: `${token} ${token}` }
-    expect(tokenSpans(draft)).toEqual([{ n: 1, start: 0, end: token.length }])
+    expect(tokenSpans(draft)).toEqual([{ kind: "paste", n: 1, start: 0, end: token.length }])
     expect(expand(draft)).toBe(`${chars(2500)} ${token}`)
   })
 })
@@ -410,5 +410,203 @@ describe("what gets sent", () => {
     const before = JSON.stringify(draft)
     outgoing(draft)
     expect(JSON.stringify(draft)).toBe(before)
+  })
+})
+
+// ---- images (DEV-45) ------------------------------------------------------------------------------------------------
+
+describe("images", () => {
+  let uid = 0
+  /** An image added at the selection, as the composer does it. */
+  const attach = (draft: Draft, start = draft.text.length, end = start, name = "shot.png"): ReturnType<typeof insertImage> => insertImage(draft, start, end, { uid: ++uid, name, url: `blob:${uid}` })
+  const withText = (text: string): Draft => ({ ...blankDraft(), text })
+
+  describe("the marker", () => {
+    it("is [Image #1], with a space after it, in an empty draft", () => {
+      const edit = attach(blankDraft())
+      expect(edit.draft.text).toBe("[Image #1] ")
+      expect(edit.caret).toBe(11)
+      expect(edit.draft.images).toMatchObject([{ n: 1, name: "shot.png", id: null, progress: 0 }])
+      expect(imageToken(7)).toBe("[Image #7]")
+    })
+    it("has a space on either side where there is none: after a word, before a word, and both", () => {
+      expect(attach(withText("look")).draft.text).toBe("look [Image #1] ")
+      expect(attach(withText("lookat"), 4, 4).draft.text).toBe("look [Image #1] at")
+    })
+    it("takes no space where one is: after a space or a newline, before a space or a newline", () => {
+      expect(attach(withText("look ")).draft.text).toBe("look [Image #1] ")
+      expect(attach(withText("look\n")).draft.text).toBe("look\n[Image #1] ")
+      expect(attach(withText("look at"), 4, 4).draft.text).toBe("look [Image #1] at")
+      expect(attach(withText("look  at"), 5, 5).draft.text).toBe("look [Image #1] at")
+      expect(attach(withText("look\nat"), 5, 5).draft.text).toBe("look\n[Image #1] at")
+    })
+    it("puts the caret after the marker and the space it added, and replaces the selection", () => {
+      const edit = attach(withText("a SELECTED b"), 2, 10)
+      expect(edit.draft.text).toBe("a [Image #1] b")
+      expect(edit.caret).toBe("a [Image #1]".length)
+      const word = attach(withText("ab"), 1, 1)
+      expect(word.draft.text.slice(0, word.caret)).toBe("a [Image #1] ")
+    })
+    it("two in a row stand apart: the second goes after the first's space", () => {
+      const one = attach(blankDraft())
+      const two = attach(one.draft, one.caret)
+      expect(two.draft.text).toBe("[Image #1] [Image #2] ")
+      expect(two.draft.images.map((i) => i.n)).toEqual([1, 2])
+    })
+    it("mid-sentence, in order: two images at their places", () => {
+      const draft = withText("compare  with  please")
+      const first = attach(draft, 8, 8)
+      const second = attach(first.draft, first.draft.text.indexOf("with") + 5, first.draft.text.indexOf("with") + 5)
+      expect(second.draft.text).toBe("compare [Image #1] with [Image #2] please")
+    })
+  })
+
+  describe("the counter", () => {
+    it("counts up, its own, apart from the pastes' numbers", () => {
+      let draft = pasted(lines(12)) // paste #1
+      draft = attach(draft).draft
+      draft = insertPaste(draft, draft.text.length, draft.text.length, lines(13)).draft
+      draft = attach(draft).draft
+      expect(draft.images.map((i) => i.n)).toEqual([1, 2])
+      expect(draft.pastes.map((p) => p.n)).toEqual([1, 2])
+      expect(draft.nextImage).toBe(3)
+    })
+    it("is not reused after an image is removed, or its marker deleted", () => {
+      let draft = attach(withText("hi")).draft // "hi [Image #1] "
+      draft = removeImage(draft, 1).draft
+      expect(draft.text).toBe("hi")
+      draft = attach(draft).draft
+      expect(draft.images.map((i) => i.n)).toEqual([1, 2])
+      expect(draft.text).toBe("hi [Image #2] ")
+      const end = draft.text.indexOf("]") + 1
+      draft = change(draft, draft.text.slice(0, end - 1) + draft.text.slice(end), end - 1, "deleteContentBackward").draft
+      expect(attach(draft).draft.images.map((i) => i.n)).toEqual([1, 2, 3])
+    })
+    it("starts again once the draft is emptied", () => {
+      let draft = attach(withText("x")).draft
+      draft = attach(draft).draft
+      expect(draft.nextImage).toBe(3)
+      draft = change(draft, "", 0, "deleteContentBackward").draft
+      expect(draft).toEqual(blankDraft())
+      expect(attach(draft).draft.images[0]!.n).toBe(1)
+    })
+  })
+
+  describe("removal both ways", () => {
+    it("the chip's remove cuts every copy of the marker and keeps the image, which comes back with its marker", () => {
+      let draft = attach(withText("a b")).draft
+      draft = { ...draft, text: `${draft.text}more ${imageToken(1)} end` }
+      const removed = removeImage(draft, 1)
+      expect(removed.draft.text).toBe("a b more end")
+      expect(imagesInOrder(removed.draft)).toEqual([])
+      expect(removed.draft.images).toHaveLength(1)
+      const back = { ...removed.draft, text: `${removed.draft.text} ${imageToken(1)}` }
+      expect(imagesInOrder(back).map((i) => i.n)).toEqual([1])
+    })
+    it("Backspace right after a marker takes the whole marker; Delete right before it does too", () => {
+      const draft = attach(withText("x")).draft // "x [Image #1] "
+      const end = draft.text.indexOf("]") + 1
+      const gone = change(draft, draft.text.slice(0, end - 1) + draft.text.slice(end), end - 1, "deleteContentBackward")
+      expect(gone.draft.text).toBe("x  ")
+      expect(imagesInOrder(gone.draft)).toEqual([])
+      const start = draft.text.indexOf("[")
+      const gone2 = change(draft, draft.text.slice(0, start) + draft.text.slice(start + 1), start, "deleteContentForward")
+      expect(gone2.draft.text).toBe("x  ")
+      expect(gone2.caret).toBe(start)
+    })
+    it("the chip's remove takes one space with the marker, so the text reads as it did", () => {
+      const mid = attach(withText("compare  with"), 8, 8).draft // "compare [Image #1] with"
+      expect(mid.text).toBe("compare [Image #1] with")
+      expect(removeImage(mid, 1).draft.text).toBe("compare with")
+      expect(removeImage({ ...mid, text: "compare [Image #1]" }, 1).draft.text).toBe("compare")
+      expect(removeImage({ ...mid, text: "[Image #1]\nwith" }, 1).draft.text).toBe("\nwith")
+      expect(removeImage({ ...mid, text: "[Image #[Image #1]1]" }, 1).draft.text).toBe("")
+    })
+    it("a marker broken by a character typed in it is no marker, and the chip is gone", () => {
+      const draft = attach(withText("x")).draft
+      const at = draft.text.indexOf("Image")
+      const edited = change(draft, draft.text.slice(0, at) + "Z" + draft.text.slice(at), at + 1)
+      expect(imagesInOrder(edited.draft)).toEqual([])
+      expect(edited.draft.images).toHaveLength(1)
+    })
+    it("a marker typed by hand for an image the draft has is that image; for one it has not, plain text", () => {
+      const draft = attach(withText("x")).draft
+      expect(imagesInOrder({ ...draft, text: "[Image #1]" }).map((i) => i.n)).toEqual([1])
+      expect(imagesInOrder({ ...draft, text: "[Image #2]" })).toEqual([])
+    })
+    it("an emptied draft forgets its images", () => {
+      const draft = attach(withText("x")).draft
+      expect(change(draft, "", 0).draft).toEqual(blankDraft())
+      expect(removeImage(attach(blankDraft()).draft, 1).draft).toEqual(blankDraft()) // the marker and the space it came with
+    })
+  })
+
+  describe("the chip row", () => {
+    it("has pastes and images together, in the order of their tokens", () => {
+      let draft = attach(withText("a")).draft // a [Image #1]
+      draft = insertPaste(draft, draft.text.length, draft.text.length, lines(12)).draft
+      draft = attach(draft).draft
+      draft = insertPaste(draft, 0, 0, chars(2500)).draft // at the front
+      expect(chipsInOrder(draft).map((c) => (c.kind === "paste" ? `paste ${c.paste.n}` : `image ${c.image.n}`))).toEqual(["paste 2", "image 1", "paste 1", "image 2"])
+    })
+    it("leaves out a paste or an image whose token is not in the text", () => {
+      let draft = attach(pasted(lines(12))).draft
+      expect(chipsInOrder(draft)).toHaveLength(2)
+      draft = { ...draft, text: "just words" }
+      expect(chipsInOrder(draft)).toEqual([])
+    })
+    it("does not mix the numbers of pastes and images: paste #1 and image #1 are two chips", () => {
+      const draft = attach(pasted(lines(12))).draft
+      expect(pastesInOrder(draft)).toHaveLength(1)
+      expect(removePaste(draft, 1).draft.images).toHaveLength(1)
+      expect(imagesInOrder(removePaste(draft, 1).draft)).toHaveLength(1)
+      expect(pastesInOrder(removeImage(draft, 1).draft)).toHaveLength(1)
+    })
+    it("a paste's text is sent in full and an image's marker as it is: expand leaves the marker", () => {
+      const draft = attach(pasted(lines(12))).draft
+      expect(outgoing(draft)).toBe(`${lines(12)} [Image #1]`)
+    })
+  })
+
+  describe("the upload", () => {
+    it("is going up until it has an id, and the id is what is sent, in marker order", () => {
+      let draft = attach(blankDraft()).draft
+      draft = attach(draft, draft.text.length).draft
+      expect(uploading(draft)).toBe(true)
+      expect(outgoingImages(draft)).toEqual([])
+      draft = patchImage(draft, draft.images[1]!.uid, { progress: 0.5 })
+      expect(draft.images[1]!.progress).toBe(0.5)
+      draft = patchImage(draft, draft.images[1]!.uid, { id: "B".repeat(22) + ".png", progress: 1 })
+      expect(uploading(draft)).toBe(true) // the first is still going
+      draft = patchImage(draft, draft.images[0]!.uid, { id: "A".repeat(22) + ".png", progress: 1 })
+      expect(uploading(draft)).toBe(false)
+      expect(outgoingImages(draft)).toEqual([
+        { n: 1, id: "A".repeat(22) + ".png" },
+        { n: 2, id: "B".repeat(22) + ".png" },
+      ])
+      // in the order of the markers, not of the numbers
+      const swapped = { ...draft, text: "[Image #2] then [Image #1]" }
+      expect(outgoingImages(swapped).map((i) => i.n)).toEqual([2, 1])
+    })
+    it("one that went up but whose marker was deleted is not sent, and does not hold the send up", () => {
+      let draft = attach(withText("x")).draft
+      draft = removeImage(draft, 1).draft
+      expect(uploading(draft)).toBe(false)
+      expect(outgoingImages(draft)).toEqual([])
+    })
+    it("patching an image the draft no longer has changes nothing, and the draft is the same object", () => {
+      const draft = attach(blankDraft()).draft
+      expect(patchImage(draft, 99_999, { progress: 1 })).toBe(draft)
+      expect(dropImage(draft, 99_999)).toBe(draft)
+    })
+    it("a failed one is gone for good, with every copy of its marker, and the counter goes on", () => {
+      let draft = attach(withText("hello")).draft
+      draft = { ...draft, text: `${draft.text}again ${imageToken(1)}` }
+      const dropped = dropImage(draft, draft.images[0]!.uid)
+      expect(dropped.text).toBe("hello again")
+      expect(dropped.images).toEqual([])
+      expect(dropped.nextImage).toBe(2)
+      expect(dropImage(attach(blankDraft()).draft, uid)).toEqual(blankDraft())
+    })
   })
 })

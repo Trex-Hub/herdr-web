@@ -3,6 +3,9 @@
 // `{ id }`, `GET /api/images/<id>` gives it back. The id names a file in the bridge's own folder,
 // so it is a name and nothing else: the browser never sends a path. See PROTOCOL.md ("Images").
 
+import { z } from "zod";
+import { IMAGE_ID } from "@herdr-web/agents/rows";
+
 export const IMAGES_PATH = "/api/images";
 export const imagePath = (id: string): string => `${IMAGES_PATH}/${id}`;
 
@@ -13,7 +16,11 @@ export type ImageExtension = (typeof IMAGE_TYPES)[ImageType];
 export const isImageType = (type: string): type is ImageType => Object.hasOwn(IMAGE_TYPES, type);
 
 /** 16 random bytes in base64url, then the extension. The only names the bridge reads or serves. Defined with the rows, which name an image by it. */
-export { IMAGE_ID } from "@herdr-web/agents/rows";
+export { IMAGE_ID };
+
+/** What `POST /api/images` answers with. */
+export const ImageUploadedSchema = z.object({ id: z.string().regex(IMAGE_ID) });
+export type ImageUploaded = z.infer<typeof ImageUploadedSchema>;
 
 /** The most one file may be (20 MB, as 20 × 1024 × 1024 bytes). */
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;

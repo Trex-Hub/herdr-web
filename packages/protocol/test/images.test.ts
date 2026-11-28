@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { HEIC_TYPES, IMAGE_HEIC_MESSAGE, IMAGE_ID, IMAGE_TYPE_MESSAGE, IMAGE_TYPES, IMAGES_PATH, MAX_IMAGE_BYTES, imagePath, isImageType } from "../src/index.js";
+import { HEIC_TYPES, IMAGE_HEIC_MESSAGE, ImageUploadedSchema, IMAGE_ID, IMAGE_TYPE_MESSAGE, IMAGE_TYPES, IMAGES_PATH, MAX_IMAGE_BYTES, imagePath, isImageType } from "../src/index.js";
 
 const doc = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../PROTOCOL.md"), "utf8");
 const section = doc.slice(doc.indexOf("## Images (plain HTTP)"), doc.indexOf("## Main socket"));
@@ -76,5 +76,14 @@ describe("PROTOCOL.md, Images", () => {
   it("quotes the id pattern the code uses", () => {
     const quoted = /`(\^\[A-Za-z0-9_-\]\{22\}\\\.\(png\|jpg\|webp\|gif\)\$)`/.exec(section)![1]!;
     expect(new RegExp(quoted).source).toBe(IMAGE_ID.source);
+  });
+});
+
+describe("what an upload answers with", () => {
+  it("is {id} with an image id, and nothing else is taken", () => {
+    const id = `${"A".repeat(22)}.png`;
+    expect(ImageUploadedSchema.parse({ id })).toEqual({ id });
+    expect(ImageUploadedSchema.safeParse({ id: "../x.png" }).success).toBe(false);
+    expect(ImageUploadedSchema.safeParse({}).success).toBe(false);
   });
 });

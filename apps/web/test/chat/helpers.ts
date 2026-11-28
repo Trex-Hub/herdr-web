@@ -47,15 +47,23 @@ export function manualStore(snap: ThreadSnapshot) {
   return { store, frame: () => queue.splice(0).forEach((f) => f()), pending: () => queue.length }
 }
 
+/** The id of the n-th image the fake backend took: 22 characters and an extension, as the real ones are. */
+export const imageId = (n: number): string => `${"A".repeat(21)}${String.fromCharCode(64 + n)}.png`
+
 export function fakeActions(over: Partial<ChatActions> = {}): ChatActions & { calls: Record<string, unknown[][]> } {
   const calls: Record<string, unknown[][]> = {}
   const log = <T,>(name: string, result: T) => (...args: unknown[]) => {
     ;(calls[name] ??= []).push(args)
     return Promise.resolve(result)
   }
+  let uploads = 0
   return {
     calls,
     send: log("send", undefined),
+    uploadImage: (image, onProgress) => {
+      ;(calls["uploadImage"] ??= []).push([image, onProgress])
+      return Promise.resolve(imageId(++uploads))
+    },
     stop: log("stop", undefined),
     setModel: log("setModel", undefined),
     setEffort: log("setEffort", undefined),

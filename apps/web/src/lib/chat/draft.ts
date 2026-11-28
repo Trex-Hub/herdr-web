@@ -7,7 +7,11 @@
  * by undoing a delete or typing it again, is the same paste again, and the characters of a broken
  * token are plain typed text meanwhile. Numbers are not reused within a draft, so a token's
  * characters name one paste. Every function returns a new draft and where the caret goes.
- * Attachments (DEV-45) add their own kind of token to the same text.
+ *
+ * An image is the same kind of thing: `[Image #1]` in the text, and the image held beside it with
+ * its own counter. Its chip is in the row for as long as its marker is in the text, and it too is
+ * kept until the draft is emptied. It is not expanded on send: the marker is what is sent, with the
+ * `{n, id}` of the image beside it, and the backend writes the path.
  */
 
 export interface Paste {
@@ -16,11 +20,29 @@ export interface Paste {
   text: string
 }
 
+/** An image attached to the draft: uploaded as soon as it is added, so `id` is null until the upload is done. */
+export interface Attached {
+  /** Counts up within a draft, its own counter, and is not reused. It is what the marker says. */
+  n: number
+  /** Names this one image for as long as the page lives, for an upload's answer that comes after the draft has moved on. `n` starts again after a send. */
+  uid: number
+  name: string
+  /** A local object URL of the file as it was picked: the chip's thumbnail. */
+  url: string
+  /** The upload's id, from the backend; null while it goes up. */
+  id: string | null
+  /** How much of it is up, 0 to 1. */
+  progress: number
+}
+
 export interface Draft {
   text: string
   pastes: Paste[]
   /** The number the next paste gets. */
   next: number
+  images: Attached[]
+  /** The number the next image gets. */
+  nextImage: number
 }
 
 /** The result of an edit: the new draft, and where the caret goes in its text. */
@@ -33,7 +55,11 @@ export interface Edit {
 export const MAX_PASTE_LINES = 10
 export const MAX_PASTE_CHARS = 2000
 
-export const blankDraft = (): Draft => ({ text: "", pastes: [], next: 1 })
+export const blankDraft = (): Draft => ({ text: "", pastes: [], next: 1, images: [], nextImage: 1 })
+
+/** A message takes this many images, and the backend takes numbers up to this one. */
+export const MAX_IMAGES = 5
+export const MAX_IMAGE_NUMBER = 99
 
 /** Textareas hold `\n` only; so do pastes. */
 export const normalizeNewlines = (text: string): string => text.replace(/\r\n?/g, "\n")
@@ -64,26 +90,52 @@ export const pasteLabel = (paste: Paste): string => `Pasted text #${paste.n} \u0
 /** What stands for the paste in the text. */
 export const pasteToken = (paste: Paste): string => `[${pasteLabel(paste)}]`
 
+/** What stands for an image in the text. */
+export const imageToken = (n: number): string => `[Image #${n}]`
+
 export interface Span {
+  kind: "paste" | "image"
   n: number
   start: number
   end: number
 }
 
-/** Where each paste's token is in the text, in text order. Its first occurrence is the token; a second copy is typed text. */
+/**
+ * Where each token, of a paste or an image, is in the text, in text order. The first occurrence of a token is
+ * the token; a second copy of a paste's is typed text (a second copy of an image's is sent as the image's too).
+ */
 export function tokenSpans(draft: Draft): Span[] {
   const spans: Span[] = []
-  for (const paste of draft.pastes) {
-    const token = pasteToken(paste)
+  const find = (kind: Span["kind"], n: number, token: string) => {
     const start = draft.text.indexOf(token)
-    if (start >= 0) spans.push({ n: paste.n, start, end: start + token.length })
+    if (start >= 0) spans.push({ kind, n, start, end: start + token.length })
   }
+  for (const paste of draft.pastes) find("paste", paste.n, pasteToken(paste))
+  for (const image of draft.images) find("image", image.n, imageToken(image.n))
   return spans.sort((a, b) => a.start - b.start)
 }
 
-/** The pastes whose tokens are in the text, in the order the tokens appear: the chip row. */
+const spanOf = (draft: Draft, kind: Span["kind"], n: number): Span | undefined => tokenSpans(draft).find((s) => s.kind === kind && s.n === n)
+
+/** The pastes whose tokens are in the text, in the order the tokens appear. */
 export function pastesInOrder(draft: Draft): Paste[] {
-  return tokenSpans(draft).map((s) => draft.pastes.find((p) => p.n === s.n)!)
+  return tokenSpans(draft)
+    .filter((s) => s.kind === "paste")
+    .map((s) => draft.pastes.find((p) => p.n === s.n)!)
+}
+
+/** The images whose markers are in the text, in the order the markers appear. */
+export function imagesInOrder(draft: Draft): Attached[] {
+  return tokenSpans(draft)
+    .filter((s) => s.kind === "image")
+    .map((s) => draft.images.find((i) => i.n === s.n)!)
+}
+
+export type Chip = { kind: "paste"; paste: Paste } | { kind: "image"; image: Attached }
+
+/** The chip row: a chip for each paste and image whose token is in the text, in the order the tokens appear. */
+export function chipsInOrder(draft: Draft): Chip[] {
+  return tokenSpans(draft).map((s): Chip => (s.kind === "paste" ? { kind: "paste", paste: draft.pastes.find((p) => p.n === s.n)! } : { kind: "image", image: draft.images.find((i) => i.n === s.n)! }))
 }
 
 /** An emptied draft forgets everything, and numbering starts again. */
@@ -99,7 +151,7 @@ export function insertPaste(draft: Draft, start: number, end: number, pasted: st
   const paste: Paste = { n: draft.next, text: pasted }
   const token = pasteToken(paste)
   const text = draft.text.slice(0, start) + token + draft.text.slice(end)
-  return { draft: { text, pastes: [...draft.pastes, paste], next: draft.next + 1 }, caret: start + token.length }
+  return { draft: { ...draft, text, pastes: [...draft.pastes, paste], next: draft.next + 1 }, caret: start + token.length }
 }
 
 /**
@@ -122,20 +174,81 @@ export function change(draft: Draft, text: string, caret: number, inputType?: st
  */
 export function removePaste(draft: Draft, n: number): Edit {
   const paste = draft.pastes.find((p) => p.n === n)
-  const span = tokenSpans(draft).find((s) => s.n === n)
+  const span = spanOf(draft, "paste", n)
   if (!paste || !span) return { draft, caret: draft.text.length }
-  const token = pasteToken(paste)
-  let text = draft.text
-  // Again while a copy is left: taking one out can join the pieces on either side into another.
+  return { draft: settle({ ...draft, text: withoutToken(draft.text, pasteToken(paste)) }), caret: span.start }
+}
+
+/** Every copy of the token goes, and again while a copy is left: taking one out can join the pieces on either side into another. */
+function withoutToken(text: string, token: string): string {
   while (text.includes(token)) text = text.split(token).join("")
-  return { draft: settle({ ...draft, text }), caret: span.start }
+  return text
+}
+
+/** The image's marker goes in at the selection, replacing it, with a space on either side unless there is one already; the caret ends after it. */
+export function insertImage(draft: Draft, start: number, end: number, image: Pick<Attached, "uid" | "name" | "url">): Edit {
+  const attached: Attached = { ...image, n: draft.nextImage, id: null, progress: 0 }
+  const before = draft.text.slice(0, start)
+  const after = draft.text.slice(end)
+  const lead = before !== "" && !/\s$/.test(before) ? " " : ""
+  // Also at the end of the text: whatever is typed next starts a new word.
+  const trail = /^\s/.test(after) ? "" : " "
+  const marker = imageToken(attached.n)
+  const text = before + lead + marker + trail + after
+  return { draft: { ...draft, text, images: [...draft.images, attached], nextImage: draft.nextImage + 1 }, caret: before.length + lead.length + marker.length + trail.length }
+}
+
+/**
+ * Every copy of the marker goes, each with one space beside it (the one after it, else the one before; at the end of
+ * the text both), so that a marker the composer put in with its spaces leaves the text as it was. Again while a copy is left, as `withoutToken`.
+ */
+function withoutMarker(text: string, n: number): string {
+  const marker = imageToken(n)
+  for (let at = text.indexOf(marker); at >= 0; at = text.indexOf(marker)) {
+    let start = at
+    let end = at + marker.length
+    if (text[end] === " ") {
+      end++
+      if (end === text.length && start > 0 && text[start - 1] === " ") start-- // the space the marker brought to the end of the message
+    } else if (start > 0 && text[start - 1] === " ") start--
+    text = text.slice(0, start) + text.slice(end)
+  }
+  return text
+}
+
+/** The chip's remove button: every copy of the marker goes from the text. The image is kept, and comes back if its marker does. */
+export function removeImage(draft: Draft, n: number): Edit {
+  const span = spanOf(draft, "image", n)
+  if (!span) return { draft, caret: draft.text.length }
+  return { draft: settle({ ...draft, text: withoutMarker(draft.text, n) }), caret: span.start }
+}
+
+/** An upload made progress, or finished. Nothing to change for an image the draft no longer has. */
+export function patchImage(draft: Draft, uid: number, patch: Partial<Pick<Attached, "id" | "progress">>): Draft {
+  if (!draft.images.some((i) => i.uid === uid)) return draft
+  return { ...draft, images: draft.images.map((i) => (i.uid === uid ? { ...i, ...patch } : i)) }
+}
+
+/** An upload failed: the image is gone for good, its marker with it. */
+export function dropImage(draft: Draft, uid: number): Draft {
+  const image = draft.images.find((i) => i.uid === uid)
+  if (!image) return draft
+  return settle({ ...draft, text: withoutMarker(draft.text, image.n), images: draft.images.filter((i) => i.uid !== uid) })
+}
+
+/** Whether an image that is going to be sent is still going up. */
+export const uploading = (draft: Draft): boolean => imagesInOrder(draft).some((i) => i.id === null)
+
+/** `{n, id}` of the images to send, in marker order. Only those that are up: see `uploading`. */
+export function outgoingImages(draft: Draft): { n: number; id: string }[] {
+  return imagesInOrder(draft).flatMap((i) => (i.id === null ? [] : [{ n: i.n, id: i.id }]))
 }
 
 /** The sheet's Save: the paste's text is replaced and the token's label with it. Saving nothing removes the paste. */
 export function savePaste(draft: Draft, n: number, text: string): Edit {
   const edited = normalizeNewlines(text)
   if (edited === "") return removePaste(draft, n)
-  const span = tokenSpans(draft).find((s) => s.n === n)
+  const span = spanOf(draft, "paste", n)
   if (!span) return { draft, caret: draft.text.length }
   const paste: Paste = { n, text: edited }
   const token = pasteToken(paste)
@@ -148,7 +261,7 @@ export function savePaste(draft: Draft, n: number, text: string): Edit {
 /** The sheet's "Insert as plain text": the text takes the token's place, and the token is gone. */
 export function inlinePaste(draft: Draft, n: number, text: string): Edit {
   const plain = normalizeNewlines(text)
-  const span = tokenSpans(draft).find((s) => s.n === n)
+  const span = spanOf(draft, "paste", n)
   if (!span) return { draft, caret: draft.text.length }
   const next = draft.text.slice(0, span.start) + plain + draft.text.slice(span.end)
   return { draft: settle({ ...draft, text: next }), caret: span.start + plain.length }
@@ -161,7 +274,7 @@ function parts(draft: Draft): { text: string; paste: boolean }[] {
     if (text !== "") out.push({ text, paste: false })
   }
   let at = 0
-  for (const span of tokenSpans(draft)) {
+  for (const span of tokenSpans(draft).filter((s) => s.kind === "paste")) {
     typed(draft.text.slice(at, span.start))
     out.push({ text: draft.pastes.find((p) => p.n === span.n)!.text, paste: true })
     at = span.end

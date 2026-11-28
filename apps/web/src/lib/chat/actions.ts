@@ -1,8 +1,11 @@
-import type { ChatAnswerResult } from "@herdr-web/protocol"
+import type { ChatAnswerResult, ChatImage } from "@herdr-web/protocol"
 
 /** What the chat view can ask of the backend. Each rejects with a sentence the view shows as it is. */
 export interface ChatActions {
-  send(text: string): Promise<void>
+  /** `images` are the uploads (`uploadImage`) whose `[Image #n]` markers are in `text`. */
+  send(text: string, images?: ChatImage[]): Promise<void>
+  /** Put an image up and resolve with its id. `onProgress` gets how much of it is up, 0 to 1. */
+  uploadImage(image: Blob, onProgress: (fraction: number) => void): Promise<string>
   stop(): Promise<void>
   /** `provider/id` from `capabilities.models.list`. */
   setModel(id: string): Promise<void>

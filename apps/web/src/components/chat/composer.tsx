@@ -1,22 +1,72 @@
 "use client"
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { ArrowUp, ClipboardPaste, Square, Terminal, X } from "lucide-react"
+import { ArrowUp, ClipboardPaste, Plus, Square, Terminal, X } from "lucide-react"
 import type { Capabilities, Live } from "@herdr-web/agents/rows"
 import { MAX_MESSAGE_CHARS } from "@herdr-web/protocol"
 import { PasteSheet } from "@/components/chat/paste-sheet"
+import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { sentence, type ChatActions } from "@/lib/chat/actions"
-import { blankDraft, change, grouped, insertPaste, inlinePaste, isLongPaste, normalizeNewlines, outgoing, pasteLabel, pastesInOrder, removePaste, savePaste, type Draft, type Edit } from "@/lib/chat/draft"
+import { blankDraft, change, chipsInOrder, dropImage, grouped, imagesInOrder, insertImage, insertPaste, inlinePaste, isLongPaste, MAX_IMAGES, normalizeNewlines, outgoing, outgoingImages, pasteLabel, pastesInOrder, patchImage, removeImage, removePaste, savePaste, uploading, type Attached, type Draft, type Edit } from "@/lib/chat/draft"
 import { capitalise, formatTokens, parseSlash } from "@/lib/chat/format"
+import { ACCEPT, prepare, sortFiles, TOO_MANY } from "@/lib/chat/images"
 import { returnSends, useReturnKey, useTouchDevice } from "@/lib/return-key"
 
-/** Drafts live in memory only, per agent, so moving between panes does not lose what was typed or pasted. */
+/** Drafts live in memory only, per agent, so moving between panes does not lose what was typed, pasted or attached. */
 const drafts = new Map<string, Draft>()
-export const clearDrafts = () => drafts.clear()
+
+/** The composer on screen for a draft, which an upload that ends while it is there reaches. */
+interface View {
+  set(draft: Draft): void
+  fail(message: string): void
+}
+const views = new Map<string, View>()
+
+/** Counts up for the life of the page: one image's name, whatever number its marker has. */
+let uids = 0
+
+/** Keep the draft, and let go of the object URL of each image it no longer has. */
+function keep(key: string, next: Draft) {
+  const before = drafts.get(key)
+  drafts.set(key, next)
+  for (const image of before?.images ?? []) if (!next.images.some((i) => i.uid === image.uid)) URL.revokeObjectURL(image.url)
+}
+
+/** A change to a draft that does not come from the composer's own handlers: an upload's progress, its end. */
+function update(key: string, f: (draft: Draft) => Draft) {
+  const before = drafts.get(key)
+  if (!before) return
+  const next = f(before)
+  if (next === before) return
+  keep(key, next)
+  views.get(key)?.set(next)
+}
+
+/** Prepare a file and put it up; the chip is the draft's `uid` image. When it fails the image and its marker go, and the composer says why. */
+async function upload(key: string, actions: ChatActions, uid: number, file: File) {
+  try {
+    const blob = await prepare(file)
+    const id = await actions.uploadImage(blob, (progress) => update(key, (d) => patchImage(d, uid, { progress })))
+    update(key, (d) => patchImage(d, uid, { id, progress: 1 }))
+  } catch (e) {
+    // Not told of an image that is no longer in the draft: it was sent, or the draft cleared, while it went up.
+    if (!drafts.get(key)?.images.some((i) => i.uid === uid)) return
+    update(key, (d) => dropImage(d, uid))
+    views.get(key)?.fail(sentence(e))
+  }
+}
+
+export const clearDrafts = () => {
+  for (const draft of drafts.values()) for (const image of draft.images) URL.revokeObjectURL(image.url)
+  drafts.clear()
+}
+
+/** Whether a drag carries files (and not, say, selected text). */
+const hasFiles = (transfer: DataTransfer | null): boolean => transfer !== null && Array.from(transfer.types ?? []).includes("Files")
 
 const MAX_LINES = 8
 
@@ -97,6 +147,30 @@ function Chooser({ label, testId, items, current, onChoose, onError, disabled }:
   )
 }
 
+/** An image in the chip row: its thumbnail, its marker's number and name, a bar while it goes up, and Remove. */
+function ImageChip({ image, disabled, onRemove }: { image: Attached; disabled: boolean; onRemove: () => void }) {
+  const up = image.id === null
+  const label = `Image #${image.n}`
+  return (
+    <span data-testid="image-chip" data-n={image.n} data-state={up ? "uploading" : "ready"} className="relative inline-flex h-9 max-w-full items-center overflow-hidden rounded-lg border border-border bg-muted/60 text-xs font-normal text-foreground">
+      <span className="flex h-full min-w-0 items-center gap-1.5 pr-1 pl-1.5">
+        <img src={image.url} alt="" data-testid="image-chip-thumb" className={cn("size-6 shrink-0 rounded-md object-cover", up && "opacity-60")} />
+        <span className="truncate">
+          {label} <span className="text-muted-foreground">· {image.name}</span>
+        </span>
+      </span>
+      <button type="button" data-testid="image-chip-remove" aria-label={`Remove ${label}`} disabled={disabled} className="flex h-full w-9 shrink-0 items-center justify-center rounded-r-lg text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none" onClick={onRemove}>
+        <X className="size-3.5" />
+      </button>
+      {up && (
+        <span role="progressbar" aria-label={`${label} uploading`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(image.progress * 100)} data-testid="image-chip-progress" className="absolute inset-x-0 bottom-0 h-0.5 bg-border">
+          <span className="block h-full bg-foreground/70 transition-[width]" style={{ width: `${Math.round(image.progress * 100)}%` }} />
+        </span>
+      )}
+    </span>
+  )
+}
+
 export interface ComposerProps {
   actions: ChatActions
   capabilities: Capabilities
@@ -112,6 +186,7 @@ export interface ComposerProps {
 export function Composer({ actions, capabilities, live, disabledReason, draftKey, onShowTerminal }: ComposerProps) {
   const [draft, setDraft] = useState<Draft>(() => drafts.get(draftKey) ?? blankDraft())
   const text = draft.text
+  const [dropping, setDropping] = useState(false) // a drag with files is over the composer
   const [editing, setEditing] = useState<number | null>(null) // the paste open in the sheet
   const [tooLong, setTooLong] = useState<number | null>(null) // the length of the message that was too long to send
   const [sending, setSending] = useState(false)
@@ -119,8 +194,11 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
   const [selectorError, setSelectorError] = useState<string | null>(null)
   const [typed, setTyped] = useState<string | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
   const sendingRef = useRef(false)
   const caret = useRef<number | null>(null)
+  const dragDepth = useRef(0) // dragenter and dragleave come in pairs for every child the drag passes over
+  const focused = useRef(false) // the box has had a caret since it was shown; before that its selection means nothing
   const [returnKey] = useReturnKey()
   // Whether a plain Return sends; if not, it adds a line and the Send button sends.
   const returnSendsNow = returnSends(returnKey, useTouchDevice())
@@ -129,9 +207,14 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
   const reason = disabledReason ?? capabilities.disabled ?? (capabilities.send ? null : "This agent cannot take messages.")
   const disabled = reason !== null
 
+  // Uploads that end while this is on screen come in through here.
   useEffect(() => {
-    drafts.set(draftKey, draft)
-  }, [draftKey, draft])
+    const view: View = { set: setDraft, fail: setError }
+    views.set(draftKey, view)
+    return () => {
+      if (views.get(draftKey) === view) views.delete(draftKey)
+    }
+  }, [draftKey])
 
   // Grows with the text, up to about eight lines. A caret an edit asked for is set once the new text is in.
   useLayoutEffect(() => {
@@ -148,15 +231,56 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
     if (at !== null && document.activeElement === el) el.setSelectionRange(at, at)
   }, [text])
 
+  // What the handlers edit: the draft as it is now, which an upload that has just moved on may have changed before this render.
+  const latest = (): Draft => drafts.get(draftKey) ?? draft
+
+  const commit = (next: Draft) => {
+    keep(draftKey, next)
+    setDraft(next)
+  }
+
   const apply = (edit: Edit) => {
     caret.current = edit.caret
-    setDraft(edit.draft)
+    commit(edit.draft)
     setTooLong(null)
   }
 
+  /**
+   * Files from a paste, a drop or the picker, all the same: the ones that pass the checks get a marker and a chip
+   * and go up at once; the others are refused with their sentence, and do not hold up the rest.
+   * A paste takes the place of what is selected; a drop or the picker adds at the caret.
+   */
+  const add = (files: File[], replace: boolean) => {
+    if (files.length === 0 || disabled) return
+    const now = latest()
+    const { accepted, refusals } = sortFiles(files, imagesInOrder(now).length, now.nextImage)
+    setError(refusals)
+    if (accepted.length === 0) return
+    const el = area.current
+    const where = el && focused.current ? { start: replace ? el.selectionStart : el.selectionEnd, end: el.selectionEnd } : { start: now.text.length, end: now.text.length }
+    let edit: Edit = { draft: now, caret: where.start }
+    let { start, end } = where
+    const ups: { uid: number; file: File }[] = []
+    for (const file of accepted) {
+      const uid = ++uids
+      edit = insertImage(edit.draft, start, end, { uid, name: file.name || "image", url: URL.createObjectURL(file) })
+      start = end = edit.caret
+      ups.push({ uid, file })
+    }
+    apply(edit)
+    if (typed) setTyped(null)
+    for (const { uid, file } of ups) void upload(draftKey, actions, uid, file)
+  }
+
   const submit = async () => {
-    const message = outgoing(draft) // every paste in full, where its token is; only typed text is trimmed
-    if (message.trim() === "" || disabled || sendingRef.current) return
+    const now = latest()
+    const message = outgoing(now) // every paste in full, where its token is; only typed text is trimmed
+    if (message.trim() === "" || disabled || sendingRef.current || uploading(now)) return
+    // A marker that came back (typed again, or put back by an undo) can make it more than the box lets you add.
+    if (imagesInOrder(now).length > MAX_IMAGES) {
+      setError(TOO_MANY)
+      return
+    }
     if (message.length > MAX_MESSAGE_CHARS) {
       setError(null)
       setTooLong(message.length)
@@ -170,8 +294,9 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
     // The backend's answer to a command comes when core has typed it and pi has taken it up, a few seconds on: the note is there from the start.
     setTyped(slash ? message : null)
     try {
-      await actions.send(message)
-      setDraft(blankDraft())
+      const images = outgoingImages(now)
+      await (images.length > 0 ? actions.send(message, images) : actions.send(message))
+      commit(blankDraft())
       if (slash?.opensPicker) onShowTerminal()
     } catch (e) {
       setTyped(null)
@@ -198,8 +323,9 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
   const models = capabilities.models
   const efforts = capabilities.efforts && capabilities.efforts.list.length > 1 ? capabilities.efforts : null
   const shownError = error ?? selectorError ?? (tooLong !== null ? `This message is ${grouped(tooLong)} characters. The most is ${grouped(MAX_MESSAGE_CHARS)}.` : null)
-  const chips = pastesInOrder(draft)
-  const sheetPaste = editing === null ? null : (chips.find((p) => p.n === editing) ?? null)
+  const chips = chipsInOrder(draft)
+  const sheetPaste = editing === null ? null : (pastesInOrder(draft).find((p) => p.n === editing) ?? null)
+  const busy = uploading(draft)
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-3" data-testid="composer" data-disabled={disabled}>
       {reason && (
@@ -215,20 +341,55 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
           </Button>
         </div>
       )}
-      <InputGroup className="rounded-2xl has-[[data-slot=input-group-control]:focus-visible]:ring-0">
+      <InputGroup
+        data-dropping={dropping}
+        className="rounded-2xl has-[[data-slot=input-group-control]:focus-visible]:ring-0 data-[dropping=true]:border-ring data-[dropping=true]:ring-3 data-[dropping=true]:ring-ring/50"
+        onDragEnter={(e) => {
+          if (!hasFiles(e.dataTransfer)) return
+          e.preventDefault()
+          dragDepth.current++
+          if (!disabled) setDropping(true)
+        }}
+        onDragOver={(e) => {
+          if (!hasFiles(e.dataTransfer)) return
+          e.preventDefault() // what makes it a place to drop
+          e.dataTransfer.dropEffect = disabled ? "none" : "copy"
+        }}
+        onDragLeave={(e) => {
+          if (!hasFiles(e.dataTransfer)) return
+          dragDepth.current = Math.max(0, dragDepth.current - 1)
+          if (dragDepth.current === 0) setDropping(false)
+        }}
+        onDrop={(e) => {
+          if (!hasFiles(e.dataTransfer)) return
+          e.preventDefault() // a file dropped on a page is opened by the browser, in place of the chat
+          dragDepth.current = 0
+          setDropping(false)
+          add(Array.from(e.dataTransfer.files), false)
+        }}
+      >
+        {dropping && (
+          <div data-testid="drop-overlay" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-ring bg-background/85 text-sm font-medium text-foreground">
+            Drop images to attach
+          </div>
+        )}
         {chips.length > 0 && (
           <InputGroupAddon align="block-start" data-testid="paste-chips" className="max-h-28 flex-wrap justify-start gap-1.5 overflow-y-auto">
-            {chips.map((paste) => (
-              <span key={paste.n} data-testid="paste-chip" data-n={paste.n} className="inline-flex h-9 max-w-full items-center rounded-lg border border-border bg-muted/60 text-xs font-normal text-foreground">
-                <button type="button" data-testid="paste-chip-open" disabled={disabled} className="flex h-full min-w-0 items-center gap-1.5 rounded-l-lg pr-1 pl-2.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none" onClick={() => setEditing(paste.n)}>
-                  <ClipboardPaste className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{pasteLabel(paste)}</span>
-                </button>
-                <button type="button" data-testid="paste-chip-remove" aria-label={`Remove ${pasteLabel(paste)}`} disabled={disabled} className="flex h-full w-9 shrink-0 items-center justify-center rounded-r-lg text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none" onClick={() => apply(removePaste(draft, paste.n))}>
-                  <X className="size-3.5" />
-                </button>
-              </span>
-            ))}
+            {chips.map((chip) =>
+              chip.kind === "paste" ? (
+                <span key={`p${chip.paste.n}`} data-testid="paste-chip" data-n={chip.paste.n} className="inline-flex h-9 max-w-full items-center rounded-lg border border-border bg-muted/60 text-xs font-normal text-foreground">
+                  <button type="button" data-testid="paste-chip-open" disabled={disabled} className="flex h-full min-w-0 items-center gap-1.5 rounded-l-lg pr-1 pl-2.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none" onClick={() => setEditing(chip.paste.n)}>
+                    <ClipboardPaste className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{pasteLabel(chip.paste)}</span>
+                  </button>
+                  <button type="button" data-testid="paste-chip-remove" aria-label={`Remove ${pasteLabel(chip.paste)}`} disabled={disabled} className="flex h-full w-9 shrink-0 items-center justify-center rounded-r-lg text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none" onClick={() => apply(removePaste(latest(), chip.paste.n))}>
+                    <X className="size-3.5" />
+                  </button>
+                </span>
+              ) : (
+                <ImageChip key={`i${chip.image.n}`} image={chip.image} disabled={disabled} onRemove={() => apply(removeImage(latest(), chip.image.n))} />
+              ),
+            )}
           </InputGroupAddon>
         )}
         <InputGroupTextarea
@@ -239,18 +400,27 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
           enterKeyHint={returnSendsNow ? "send" : "enter"}
           value={text}
           disabled={disabled}
+          onFocus={() => (focused.current = true)}
           placeholder={reason ?? (live.working ? "Steer the agent…" : "Message the agent…")}
           className="min-h-10 resize-none text-[15px] leading-[1.6]"
           onChange={(e) => {
             const inputType = (e.nativeEvent as InputEvent).inputType
-            apply(change(draft, e.target.value, e.target.selectionStart, inputType))
+            apply(change(latest(), e.target.value, e.target.selectionStart, inputType))
             if (typed) setTyped(null)
           }}
           onPaste={(e) => {
-            const pasted = normalizeNewlines(e.clipboardData.getData("text/plain"))
+            const plain = e.clipboardData.getData("text/plain")
+            // Text that came with the image wins, and goes in as text; an image alone is attached.
+            const files = plain === "" ? Array.from(e.clipboardData.files ?? []) : []
+            if (files.length > 0) {
+              e.preventDefault()
+              add(files, true)
+              return
+            }
+            const pasted = normalizeNewlines(plain)
             if (!isLongPaste(pasted)) return // a short paste is typed text, as the browser does it
             e.preventDefault()
-            apply(insertPaste(draft, e.currentTarget.selectionStart, e.currentTarget.selectionEnd, pasted))
+            apply(insertPaste(latest(), e.currentTarget.selectionStart, e.currentTarget.selectionEnd, pasted))
             if (typed) setTyped(null)
           }}
           onKeyDown={(e) => {
@@ -264,6 +434,22 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
           }}
         />
         <InputGroupAddon align="block-end" className="gap-1">
+          <Button variant="ghost" size="icon-sm" aria-label="Attach images" data-testid="attach" disabled={disabled} onClick={() => picker.current?.click()}>
+            <Plus />
+          </Button>
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            tabIndex={-1}
+            accept={ACCEPT}
+            data-testid="attach-input"
+            onChange={(e) => {
+              add(Array.from(e.target.files ?? []), false)
+              e.target.value = "" // the same file can be picked again
+            }}
+          />
           {models && models.list.length > 0 && (
             <Chooser label="Model" testId="model-select" items={models.list.map((m) => ({ value: m.id, label: m.name }))} current={models.current} onChoose={actions.setModel} onError={setSelectorError} disabled={disabled} />
           )}
@@ -277,7 +463,7 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
             </Button>
           )}
           {!(live.working && text.trim() === "" && capabilities.stop) && (
-            <Button size="icon-sm" aria-label="Send" data-testid="send" disabled={disabled || sending || text.trim() === ""} onClick={() => void submit()}>
+            <Button size="icon-sm" aria-label="Send" data-testid="send" disabled={disabled || sending || busy || text.trim() === ""} onClick={() => void submit()}>
               <ArrowUp />
             </Button>
           )}
@@ -288,11 +474,11 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
           key={sheetPaste.n}
           paste={sheetPaste}
           onSave={(edited) => {
-            apply(savePaste(draft, sheetPaste.n, edited))
+            apply(savePaste(latest(), sheetPaste.n, edited))
             setEditing(null)
           }}
           onInline={(edited) => {
-            apply(inlinePaste(draft, sheetPaste.n, edited))
+            apply(inlinePaste(latest(), sheetPaste.n, edited))
             setEditing(null)
           }}
           onClose={() => setEditing(null)}

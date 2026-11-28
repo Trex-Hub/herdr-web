@@ -430,11 +430,10 @@ Status codes: `400` input that does not fit (`Bad request: <field>: <reason>.`; 
 
 A message that merely contains a slash later, or starts with a space, is an ordinary message.
 
-**Images** (`send`). `images` lists the files of earlier `POST /api/images` uploads that the message carries: at most 5, each `{n, id}` with `n` a whole number from 1 to 99 used once and `id` an image id (anything else is `400` `Bad request: images…`). `[Image #n]` in `text` stands for the file `id`. For each image, in the order of the list, the bridge checks that:
+**Images** (`send`). `images` lists the files of earlier `POST /api/images` uploads that the message carries: at most 5, each `{n, id}` with `n` a whole number from 1 to 99 used once and `id` an image id (anything else is `400` `Bad request: images…`). `[Image #n]` in `text` stands for the file `id`. When images are off the answer is `503` "Images are off: <reason>.", once, before anything else is looked at. Then, for each image in the order of the list, the bridge checks that:
 
 - `[Image #n]` is in `text`, else `400` "Image #n is not in the message.";
-- the file is still there and within its lifetime, else `409` "Image #n has expired. Remove it and attach it again." (a file past its lifetime that the sweep has not come to yet is expired too);
-- images are on, else `503` "Images are off: <reason>.".
+- the file is still there and within its lifetime, else `409` "Image #n has expired. Remove it and attach it again." (a file past its lifetime that the sweep has not come to yet is expired too).
 
 Then every `[Image #n]` of an attached image, each copy of it, becomes `[Image #n: <absolute path of the file>]` and that text is what the agent is sent (a message of nothing but markers is fine). The path is the one the bridge logs for its folder, with symbolic links resolved. A marker for a number that is not in `images` is left as typed.
 
