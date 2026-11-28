@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { IMAGE_HEIC_MESSAGE, IMAGE_TYPE_MESSAGE } from "@herdr-web/protocol"
 import { Composer, clearDrafts, type ComposerProps } from "@/components/chat/composer"
 import type { ChatActions } from "@/lib/chat/actions"
-import { fakeActions, imageId, live, noCaps } from "./helpers"
+import { fakeActions, fullCaps, imageId, live, noCaps } from "./helpers"
 
 beforeEach(() => clearDrafts())
 afterEach(() => vi.restoreAllMocks())
@@ -736,5 +736,84 @@ describe("drafts", () => {
     expect(two.input().value).toBe("")
     pasteFiles(two.input(), [file()])
     expect(two.input().value).toBe("[Image #1] ")
+  })
+})
+
+describe("a model that cannot see images (DEV-47)", () => {
+  const warning = () => screen.queryByTestId("composer-model-warning")
+  const blind = (current = "p/b") => ({ ...fullCaps, models: { ...fullCaps.models!, current } })
+  const SENTENCE = "Model B can't see images. They'll be sent as file paths, and the agent may not be able to open them."
+
+  it("is one line above the box, exactly the sentence with the model's name, once there is an image", async () => {
+    const { input } = setup({ capabilities: blind() })
+    expect(warning()).toBeNull()
+    pasteFiles(input(), [file()])
+    await settle()
+    expect(warning()?.textContent).toBe(SENTENCE)
+    const composer = screen.getByTestId("composer")
+    const group = composer.querySelector("[data-slot=input-group]")!
+    expect(warning()!.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy() // above the input
+  })
+
+  it("is there while the image uploads, and goes with the last image: removed, or its marker deleted from the text", async () => {
+    const { ups, uploadImage } = held()
+    const { input } = setup({ capabilities: blind() }, { uploadImage })
+    pasteFiles(input(), [file()])
+    expect(warning()?.textContent).toBe(SENTENCE)
+    await waitFor(() => expect(ups).toHaveLength(1))
+    ups[0]!.ok(imageId(1))
+    await settle()
+    fireEvent.click(screen.getByTestId("image-chip-remove"))
+    expect(warning()).toBeNull()
+    pasteFiles(input(), [file("b.png")])
+    await settle()
+    expect(warning()).not.toBeNull()
+    fireEvent.change(input(), { target: { value: "no marker now" } })
+    expect(warning()).toBeNull()
+  })
+
+  it("is not there for a model that sees images, or one it is not known about (an older pi-live), or no current model, or no model list", async () => {
+    for (const capabilities of [
+      fullCaps,
+      { ...fullCaps, models: { list: [{ id: "p/b", name: "Model B", reasoning: false, images: null }], current: "p/b" } },
+      blind("p/none"),
+      { ...fullCaps, models: { ...fullCaps.models!, current: null } },
+      noCaps,
+    ]) {
+      clearDrafts()
+      const { input, view } = setup({ capabilities })
+      pasteFiles(input(), [file()])
+      await settle()
+      expect(warning()).toBeNull()
+      view.unmount()
+    }
+  })
+
+  it("follows the model: a change to a text-only model shows it, a change back takes it away", async () => {
+    const { input, view, props } = setup({ capabilities: fullCaps })
+    pasteFiles(input(), [file()])
+    await settle()
+    expect(warning()).toBeNull()
+    view.rerender(<Composer {...props} capabilities={blind()} />)
+    expect(warning()?.textContent).toBe(SENTENCE)
+    view.rerender(<Composer {...props} capabilities={fullCaps} />)
+    expect(warning()).toBeNull()
+  })
+
+  it("is a warning only: Send stays on and the message goes with its images", async () => {
+    const { input, a } = setup({ capabilities: blind() })
+    pasteFiles(input(), [file()])
+    await settle()
+    expect(sendButton().disabled).toBe(false)
+    fireEvent.click(sendButton())
+    await waitFor(() => expect(a.calls["send"]).toHaveLength(1))
+    expect(a.calls["send"]![0]).toEqual(["[Image #1]", [{ n: 1, id: imageId(1) }]])
+    expect(warning()).toBeNull() // the draft is empty
+  })
+
+  it("does not take the box's place for a message with no image: text alone never warns", () => {
+    const { input } = setup({ capabilities: blind() })
+    fireEvent.change(input(), { target: { value: "just words" } })
+    expect(warning()).toBeNull()
   })
 })

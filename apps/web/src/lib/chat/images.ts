@@ -2,6 +2,7 @@
  * What the composer does with a file before it goes up: the checks that refuse it, and the downscale
  * that makes a big screenshot smaller. No React. The backend checks every one of these again.
  */
+import type { Capabilities } from "@herdr-web/agents/rows"
 import { HEIC_TYPES, IMAGE_HEIC_MESSAGE, IMAGE_TYPE_MESSAGE, MAX_IMAGE_BYTES, isImageType } from "@herdr-web/protocol"
 import { MAX_IMAGE_NUMBER, MAX_IMAGES } from "./draft"
 
@@ -138,4 +139,16 @@ export async function prepare(file: File, decode: (file: Blob) => Promise<Decode
   } finally {
     picture.close()
   }
+}
+
+/**
+ * The line to show above the box when the draft has images and the model it is on cannot see them (they go as file paths, which
+ * the agent may not be able to open). Nothing to say when there is no image, when the model reads images, or when it is not known
+ * whether it does (an older pi-live, no current model).
+ */
+export function blindModelWarning(models: Capabilities["models"], images: number): string | null {
+  if (images === 0 || !models) return null
+  const model = models.list.find((m) => m.id === models.current)
+  if (!model || model.images !== false) return null
+  return `${model.name} can't see images. They'll be sent as file paths, and the agent may not be able to open them.`
 }

@@ -45,6 +45,24 @@ describe("splitMarkers", () => {
   })
 })
 
+describe("splitMarkers with entries of any shape (DEV-47)", () => {
+  it("takes whatever has a number, and gives the entry back as it was", () => {
+    const a = { n: 1, src: "a" }
+    const b = { n: 2, src: "b" }
+    expect(splitMarkers("[Image #2] [Image #1]", [a, b])).toEqual([
+      { kind: "image", ref: b, marker: "[Image #2]" },
+      { kind: "text", text: " " },
+      { kind: "image", ref: a, marker: "[Image #1]" },
+    ])
+  })
+
+  it("where two entries have a number, the first is the chip", () => {
+    const first = { n: 1, src: "inline" }
+    const second = { n: 1, src: "file" }
+    expect(splitMarkers("[Image #1]", [first, second])).toEqual([{ kind: "image", ref: first, marker: "[Image #1]" }])
+  })
+})
+
 describe("where a picture is, and why it did not load", () => {
   it("the picture of an id is at the backend's address for it", () => {
     expect(imageUrl(imageId(1), "http://box:7420")).toBe(`http://box:7420${imagePath(imageId(1))}`)

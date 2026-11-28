@@ -16,7 +16,7 @@ import { blankDraft, change, chipsInOrder, dropImage, grouped, imagesInOrder, in
 import { browserStorage, readDraft, Saver, sweepDrafts, unfinished, wipeDrafts, type Owner } from "@/lib/chat/draft-store"
 import { capitalise, formatTokens, parseSlash } from "@/lib/chat/format"
 import { imageUrl, learnIfGone, useGone } from "@/lib/chat/image-view"
-import { ACCEPT, hasFiles, prepare, sortFiles, TOO_MANY } from "@/lib/chat/images"
+import { ACCEPT, blindModelWarning, hasFiles, prepare, sortFiles, TOO_MANY } from "@/lib/chat/images"
 import { returnSends, useReturnKey, useTouchDevice } from "@/lib/return-key"
 
 /**
@@ -465,6 +465,7 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
   const sheetPaste = editing === null ? null : (pastesInOrder(draft).find((p) => p.n === editing) ?? null)
   const viewed = viewing === null ? null : (imagesInOrder(draft).find((i) => i.n === viewing) ?? null)
   const busy = uploading(draft)
+  const blindWarning = blindModelWarning(models, imagesInOrder(draft).length)
   const viewedGone = useGone(viewed?.id ?? null)
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-3" data-testid="composer" data-disabled={disabled}>
@@ -480,6 +481,11 @@ export function Composer({ actions, capabilities, live, disabledReason, draftKey
             <Terminal /> Show terminal
           </Button>
         </div>
+      )}
+      {blindWarning && (
+        <p role="status" data-testid="composer-model-warning" className="pb-1 text-xs text-muted-foreground">
+          {blindWarning}
+        </p>
       )}
       <InputGroup
         data-dropping={dropping}

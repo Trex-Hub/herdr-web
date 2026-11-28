@@ -29,6 +29,22 @@ These were settled when chat moved onto pi-live (DEV-35).
 - **No ai-sdk for now, but the door stays open.** `useChat` does not fit: it assumes our server calls the model, and it knows nothing of steering, branch resets, paging or several tabs on one pi. Every row kind must still map to an ai-sdk message part, so a converter stays possible ([packages/agents/README.md](../packages/agents/README.md#row-kinds-and-ai-sdk) has the mapping).
 - **Pis started outside herdr** (iTerm, VS Code) have pi-live sockets too, and should show in the web with chat only. Not built yet (DEV-36).
 
+## Images in a message
+
+A picture the user attaches reaches pi one of two ways. The backend chooses for each message in `ChatOperations.send` (`apps/backend/src/chat-operations.ts`).
+
+- **By paths (DEV-45).** The browser uploads each image to the backend's folder ([configuration](configuration.md#uploaded-images)); the backend rewrites each `[Image #n]` to `[Image #n: <absolute path>]` and sends text. It works with any pi-live, any model and any size, and the agent must read the file itself: its `read` tool, and path access if guardrails has it on. The picture lives as long as the folder keeps it (48 hours by default), so the chip expires.
+- **Inside the message (DEV-47).** pi-live 0.3 takes `content`: a text block and image blocks. The backend sends the text, then each image's bytes read from the same folder, so the model sees the picture in the turn it is sent in, with no tool call. pi keeps the blocks in its session file, so the thread reads them back from there and the chip does not expire.
+
+The backend sends inside the message only when all four hold, and otherwise sends by paths, with nothing refused:
+
+1. This pi's pi-live welcome lists the `images` feature (0.3 or later).
+2. The message has at least one image, and every `[Image #n]` in its text has one.
+3. The model now in use reads images (`state.model.input` has `image`). A model with no `input` (an older pi-live) is not known to read them: the message goes by paths, and the browser shows no warning. A model whose `input` is text only gets the warning.
+4. The action as one line fits: `Buffer.byteLength(JSON.stringify(action)) + 1 <= 1,048,576`, the limit pi-live puts on a line from a client (a longer line ends the connection and no action answers). The backend adds up the base64 size of the images first, so a message that cannot fit never reads its files. One line is written to the log when a message that could have gone inside goes by paths for size.
+
+Before an inline send the markers are numbered again in the order they appear in the text, and the images are sent in that order, so block *i* is `[Image #i]` for pi and for the thread. The backend does not resize: pi may shrink or omit a picture, and adds a note to the message text, which the rows leave out. Rows give a user message `inlineImages` only when the number of image blocks equals the number of distinct markers; the browser opens one with `GET /api/chat/<terminal>/rows/<row>/images/<index>`, which reads the block from the session the thread has loaded and decides its type from its bytes ([PROTOCOL.md](../packages/protocol/PROTOCOL.md#chat-threads-on-the-main-socket-actions-over-http)).
+
 ## Design notes
 
 - **What the backend writes to core** is limited to `terminal.run`, `terminal.kill` and `terminal.label`, plus the read `templates.list`. A unit test checks that it never calls `doc.set`, `machine.exec`, `file.*`, `server.*`, or adds or removes a machine.

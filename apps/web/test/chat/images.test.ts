@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { IMAGE_HEIC_MESSAGE, IMAGE_TYPE_MESSAGE, MAX_IMAGE_BYTES } from "@herdr-web/protocol"
-import { ACCEPT, isAnimatedWebp, MAX_EDGE, needsDownscale, OUT_OF_NUMBERS, prepare, QUALITY, refusal, scaledSize, sortFiles, TOO_MANY, type Decoded, type Picked } from "@/lib/chat/images"
+import { ACCEPT, blindModelWarning, isAnimatedWebp, MAX_EDGE, needsDownscale, OUT_OF_NUMBERS, prepare, QUALITY, refusal, scaledSize, sortFiles, TOO_MANY, type Decoded, type Picked } from "@/lib/chat/images"
 
 const pick = (name: string, type: string, size = 1000): Picked => ({ name, type, size })
 const MB = 1024 * 1024
@@ -171,5 +171,38 @@ describe("what is uploaded for a file", () => {
     const d = decoder(5000, 5000, huge)
     await prepare(file("image/png", "wall.png"), d.decode).catch(() => {})
     expect(d.close).toHaveBeenCalled()
+  })
+})
+
+describe("the line about a model that cannot see images (DEV-47)", () => {
+  const model = (images: boolean | null, name = "Text Only") => ({ id: "p/m", name, reasoning: false, images })
+  const caps = (list: ReturnType<typeof model>[], current: string | null = "p/m") => ({ list, current })
+  const SENTENCE = (name: string) => `${name} can't see images. They'll be sent as file paths, and the agent may not be able to open them.`
+
+  it("says so, with the model's name, when there is an image and the model takes text only", () => {
+    expect(blindModelWarning(caps([model(false)]), 1)).toBe(SENTENCE("Text Only"))
+    expect(blindModelWarning(caps([model(false, "GPT 5.4")]), 5)).toBe(SENTENCE("GPT 5.4"))
+  })
+
+  it("has nothing to say without an image", () => {
+    expect(blindModelWarning(caps([model(false)]), 0)).toBeNull()
+  })
+
+  it("has nothing to say when the model sees images, or when it is not known whether it does", () => {
+    expect(blindModelWarning(caps([model(true)]), 2)).toBeNull()
+    expect(blindModelWarning(caps([model(null)]), 2)).toBeNull()
+  })
+
+  it("has nothing to say with no model list, no current model, or a current model that is not in the list", () => {
+    expect(blindModelWarning(null, 1)).toBeNull()
+    expect(blindModelWarning(caps([model(false)], null), 1)).toBeNull()
+    expect(blindModelWarning(caps([model(false)], "p/other"), 1)).toBeNull()
+    expect(blindModelWarning(caps([]), 1)).toBeNull()
+  })
+
+  it("is about the current model, not another one in the list", () => {
+    const list = [{ ...model(true, "Sees"), id: "p/a" }, { ...model(false, "Blind"), id: "p/b" }]
+    expect(blindModelWarning(caps(list, "p/a"), 1)).toBeNull()
+    expect(blindModelWarning(caps(list, "p/b"), 1)).toBe(SENTENCE("Blind"))
   })
 })
